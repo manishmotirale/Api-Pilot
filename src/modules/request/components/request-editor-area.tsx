@@ -1,185 +1,196 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { RequestTab } from "../store/useRequestStore";
-
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-
-import KeyValueFormEditor from "./key-value-form";
+import { RequestAuth, RequestTab } from "../store/useRequestStore";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import KeyValueFormEditor, { KeyValueItem } from "./key-value-form";
 import BodyEditor from "./body-editor";
-import { toast } from "sonner";
+import AuthEditor from "./auth-editor";
+import TestsEditor from "./tests-editor";
+import { parseKeyValueEntries } from "../utils/method-styles";
+import type { RequestAssertion } from "../utils/assertions";
 
 interface Props {
   tab: RequestTab;
   updateTab: (id: string, data: Partial<RequestTab>) => void;
 }
 
-interface KeyValueItem {
-  key: string;
-  value: string;
-  enabled?: boolean;
-}
-
-interface BodyData {
-  contentType: "application/json" | "text/plain";
-  body?: string;
-}
+const HEADER_PRESETS = [
+  { key: "Content-Type", value: "application/json" },
+  { key: "Accept", value: "application/json" },
+  { key: "Cache-Control", value: "no-cache" },
+];
 
 const RequestEditorArea = ({ tab, updateTab }: Props) => {
-  // Parse JSON safely
-  const parseKeyValueData = (jsonString?: string): KeyValueItem[] => {
-    if (!jsonString) {
-      return [];
-    }
+  const parametersData = useMemo(
+    () => parseKeyValueEntries(tab.parameters),
+    [tab.parameters],
+  );
 
-    try {
-      const parsed = JSON.parse(jsonString);
+  const headersData = useMemo(
+    () => parseKeyValueEntries(tab.headers),
+    [tab.headers],
+  );
 
-      if (!Array.isArray(parsed)) {
-        return [];
-      }
+  const activeParamsCount = parametersData.filter(
+    (p) => p.enabled !== false && p.key.trim(),
+  ).length;
 
-      return parsed;
-    } catch (error) {
-      console.error("Failed to parse key-value data:", error);
-      return [];
-    }
-  };
+  const activeHeadersCount = headersData.filter(
+    (h) => h.enabled !== false && h.key.trim(),
+  ).length;
 
-  // Parameters
-  const parametersData = useMemo(() => {
-    const parsed = parseKeyValueData(tab.parameters);
+  const hasAuth = !!tab.auth && tab.auth.type !== "none";
+  const hasBody = !!tab.body?.trim();
+  const activeTestsCount = (tab.assertions || []).filter((a) => a.enabled).length;
 
-    return parsed.length > 0
-      ? parsed
-      : [
-          {
-            key: "",
-            value: "",
-            enabled: true,
-          },
-        ];
-  }, [tab.parameters]);
-
-  // Headers
-  const headersData = useMemo(() => {
-    const parsed = parseKeyValueData(tab.headers);
-
-    return parsed.length > 0
-      ? parsed
-      : [
-          {
-            key: "",
-            value: "",
-            enabled: true,
-          },
-        ];
-  }, [tab.headers]);
-
-  // Body
-  const bodyData = useMemo<BodyData>(() => {
-    return {
-      contentType: "application/json",
-      body: tab.body || "",
-    };
-  }, [tab.body]);
-
-  // Headers Change
   const handleHeadersChange = (data: KeyValueItem[]) => {
-    const filteredHeaders = data.filter(
-      (item) =>
-        item.enabled !== false && (item.key.trim() || item.value.trim()),
-    );
-
     updateTab(tab.id, {
-      headers: JSON.stringify(filteredHeaders),
+      headers: JSON.stringify(data),
     });
-
-    toast.success("Headers updated successfully");
   };
 
-  // Parameters Change
   const handleParametersChange = (data: KeyValueItem[]) => {
-    const filteredParams = data.filter(
-      (item) =>
-        item.enabled !== false && (item.key.trim() || item.value.trim()),
-    );
-
     updateTab(tab.id, {
-      parameters: JSON.stringify(filteredParams),
+      parameters: JSON.stringify(data),
     });
-
-    toast.success("Parameters updated successfully");
   };
 
-  // Body Change
-  const handleBodyChange = (data: BodyData) => {
-    updateTab(tab.id, {
-      body: data.body || "",
-    });
+  const handleAuthChange = (auth: RequestAuth) => {
+    updateTab(tab.id, { auth });
+  };
 
-    toast.success("Body updated successfully");
+  const handleAssertionsChange = (assertions: RequestAssertion[]) => {
+    updateTab(tab.id, { assertions });
+  };
+
+  const handleBodyChange = (data: {
+    contentType: "application/json" | "text/plain";
+    body?: string;
+  }) => {
+    updateTab(tab.id, {
+      body: data.body ?? "",
+      bodyContentType: data.contentType,
+    });
   };
 
   return (
     <Tabs
       defaultValue="parameters"
-      className="w-full rounded-md bg-zinc-900 px-4 py-4"
+      className="flex w-full flex-col rounded-xl border border-white/[0.07] bg-[#0e1118]"
     >
       {/* Tab Navigation */}
-      <TabsList className="w-full rounded-md bg-zinc-800">
-        <TabsTrigger
-          value="parameters"
-          className="flex-1 data-[state=active]:bg-zinc-700 data-[state=active]:text-white"
+      <div className="border-b border-white/[0.06] px-3 pt-1">
+        <TabsList
+          variant="line"
+          className="h-9 w-full justify-start gap-1 rounded-none bg-transparent p-0"
         >
-          Parameters
-        </TabsTrigger>
+          <TabsTrigger
+            value="parameters"
+            className="flex-none rounded-none border-b-2 border-transparent px-3 py-2 text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-200 data-active:border-indigo-500 data-active:bg-transparent data-active:text-white after:hidden"
+          >
+            <span>Params</span>
+            {activeParamsCount > 0 && (
+              <span className="ml-1.5 rounded-full bg-indigo-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-300">
+                {activeParamsCount}
+              </span>
+            )}
+          </TabsTrigger>
 
-        <TabsTrigger
-          value="headers"
-          className="flex-1 data-[state=active]:bg-zinc-700 data-[state=active]:text-white"
-        >
-          Headers
-        </TabsTrigger>
+          <TabsTrigger
+            value="headers"
+            className="flex-none rounded-none border-b-2 border-transparent px-3 py-2 text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-200 data-active:border-indigo-500 data-active:bg-transparent data-active:text-white after:hidden"
+          >
+            <span>Headers</span>
+            {activeHeadersCount > 0 && (
+              <span className="ml-1.5 rounded-full bg-indigo-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-300">
+                {activeHeadersCount}
+              </span>
+            )}
+          </TabsTrigger>
 
-        <TabsTrigger
-          value="body"
-          className="flex-1 data-[state=active]:bg-zinc-700 data-[state=active]:text-white"
-        >
-          Body
-        </TabsTrigger>
-      </TabsList>
+          <TabsTrigger
+            value="auth"
+            className="flex-none rounded-none border-b-2 border-transparent px-3 py-2 text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-200 data-active:border-indigo-500 data-active:bg-transparent data-active:text-white after:hidden"
+          >
+            <span>Auth</span>
+            {hasAuth && (
+              <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            )}
+          </TabsTrigger>
 
-      {/* Parameters */}
-      <TabsContent value="parameters" className="mt-4">
-        <KeyValueFormEditor
-          initialData={parametersData}
-          onSubmit={handleParametersChange}
-          placeholder={{
-            key: "Parameter Name",
-            value: "Parameter Value",
-            description: "URL Parameter",
-          }}
-        />
-      </TabsContent>
+          <TabsTrigger
+            value="body"
+            className="flex-none rounded-none border-b-2 border-transparent px-3 py-2 text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-200 data-active:border-indigo-500 data-active:bg-transparent data-active:text-white after:hidden"
+          >
+            <span>Body</span>
+            {hasBody && (
+              <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-indigo-400" />
+            )}
+          </TabsTrigger>
 
-      {/* Headers */}
-      <TabsContent value="headers" className="mt-4">
-        <KeyValueFormEditor
-          initialData={headersData}
-          onSubmit={handleHeadersChange}
-          placeholder={{
-            key: "Header Name",
-            value: "Header Value",
-            description: "HTTP Header",
-          }}
-        />
-      </TabsContent>
+          <TabsTrigger
+            value="tests"
+            className="flex-none rounded-none border-b-2 border-transparent px-3 py-2 text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-200 data-active:border-indigo-500 data-active:bg-transparent data-active:text-white after:hidden"
+          >
+            <span>Tests</span>
+            {activeTestsCount > 0 && (
+              <span className="ml-1.5 rounded-full bg-emerald-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-300">
+                {activeTestsCount}
+              </span>
+            )}
+          </TabsTrigger>
+        </TabsList>
+      </div>
 
-      {/* Body */}
-      <TabsContent value="body" className="mt-4">
-        <BodyEditor initialData={bodyData} onSubmit={handleBodyChange} />
-      </TabsContent>
+      {/* Tab Content */}
+      <div className="p-3.5">
+        <TabsContent value="parameters" className="mt-0">
+          <KeyValueFormEditor
+            key={`params-${tab.id}`}
+            title="Query Parameters"
+            initialData={parametersData}
+            onSubmit={handleParametersChange}
+            placeholder={{
+              key: "param_name",
+              value: "value",
+            }}
+          />
+        </TabsContent>
+
+        <TabsContent value="headers" className="mt-0">
+          <KeyValueFormEditor
+            key={`headers-${tab.id}`}
+            title="HTTP Headers"
+            initialData={headersData}
+            onSubmit={handleHeadersChange}
+            presets={HEADER_PRESETS}
+            placeholder={{
+              key: "Header-Name",
+              value: "Header value",
+            }}
+          />
+        </TabsContent>
+
+        <TabsContent value="auth" className="mt-0">
+          <AuthEditor auth={tab.auth} onChange={handleAuthChange} />
+        </TabsContent>
+
+        <TabsContent value="body" className="mt-0">
+          <BodyEditor
+            key={`body-${tab.id}`}
+            initialData={{
+              contentType: tab.bodyContentType || "application/json",
+              body: tab.body || "",
+            }}
+            onSubmit={handleBodyChange}
+          />
+        </TabsContent>
+
+        <TabsContent value="tests" className="mt-0">
+          <TestsEditor tab={tab} onChange={handleAssertionsChange} />
+        </TabsContent>
+      </div>
     </Tabs>
   );
 };

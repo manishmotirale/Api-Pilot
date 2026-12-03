@@ -1,60 +1,59 @@
 import {
+  AnalyzeResponseParams,
+  BuildRequestParams,
+  BuiltRequestResponse,
+  GeneratedTestsResponse,
+  GenerateTestsParams,
   JsonBodyGenerationParams,
   JsonBodyResponse,
   RequestSuggestionParams,
   RequestSuggestionResponse,
+  ResponseAnalysisResult,
 } from "../types";
 
-export async function suggestRequestName(
-  params: RequestSuggestionParams
-): Promise<RequestSuggestionResponse> {
-  const response = await fetch("/api/ai/suggest-name", {
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(params),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
-
     throw new Error(
-      errorData.error ||
-      `HTTP ${response.status}: ${response.statusText}`
+      errorData.error || `HTTP ${response.status}: ${response.statusText}`,
     );
   }
 
-  try {
-    return await response.json();
-  } catch {
-    throw new Error("Invalid response received from AI service");
-  }
+  return response.json();
 }
 
-export async function generateJsonBody(
-  params: JsonBodyGenerationParams
+export function suggestRequestName(
+  params: RequestSuggestionParams,
+): Promise<RequestSuggestionResponse> {
+  return postJson("/api/ai/suggest-name", params);
+}
+
+export function generateJsonBody(
+  params: JsonBodyGenerationParams,
 ): Promise<JsonBodyResponse> {
-  const response = await fetch("/api/ai/generate-json", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(params),
-  });
+  return postJson("/api/ai/generate-json", params);
+}
 
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
+export function buildRequestWithAi(
+  params: BuildRequestParams,
+): Promise<BuiltRequestResponse> {
+  return postJson("/api/ai/build-request", params);
+}
 
-    throw new Error(
-      errorData.error ||
-      `HTTP ${response.status}: ${response.statusText}`
-    );
-  }
+export function analyzeResponseWithAi(
+  params: AnalyzeResponseParams,
+): Promise<ResponseAnalysisResult> {
+  return postJson("/api/ai/analyze-response", params);
+}
 
-  try {
-    return await response.json();
-  } catch {
-    throw new Error("Invalid response received from AI service");
-  }
+export function generateTestsWithAi(
+  params: GenerateTestsParams,
+): Promise<GeneratedTestsResponse> {
+  return postJson("/api/ai/generate-tests", params);
 }

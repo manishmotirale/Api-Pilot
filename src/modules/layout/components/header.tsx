@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import UserButton from "@/modules/authentication/components/user-button";
 import InviteMember from "./invite-member";
 import { UserProps, WorkspaceProps } from "../types";
@@ -8,6 +9,16 @@ import SearchBar from "./search-bar";
 import WorkSpace from "./workspace";
 import KeyboardShortcuts from "./keyboard-shortcuts";
 import RequestHistory from "@/modules/request/components/request-history";
+import { useEnvironmentStore } from "@/modules/environments/store/useEnvironmentStore";
+import { useEnvironments } from "@/modules/environments/hooks/environment";
+import { useWorkspaceStore } from "../store";
+import { Braces } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+} from "@/components/ui/select";
 
 interface Props {
   user: UserProps;
@@ -15,55 +26,104 @@ interface Props {
 }
 
 const Header = ({ user, workspace }: Props) => {
+  const { selectedWorkspace } = useWorkspaceStore();
+  const activeWorkspaceId = selectedWorkspace?.id || workspace.id;
+  const { data: environments } = useEnvironments(activeWorkspaceId);
+  const { activeEnvironmentId, setActiveEnvironment } = useEnvironmentStore();
+
+  const activeEnv = environments?.find((e) => e.id === activeEnvironmentId);
+
   return (
-    <header className="sticky top-0 z-50 flex h-16 w-full items-center border-b border-white/[0.07] bg-[#080b11]/95 px-3 backdrop-blur-xl sm:px-4 lg:px-6">
-      {/* Gradient line at top */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-500/40 to-transparent" />
-
-      {/* Logo & Brand */}
-      <div className="flex min-w-fit items-center gap-3">
-        <div className="group flex cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 transition-all duration-300 hover:bg-gradient-to-r hover:from-cyan-500/5 hover:to-blue-500/5">
-          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-cyan-400/30 bg-gradient-to-br from-cyan-500/20 via-blue-500/15 to-purple-500/10 shadow-lg shadow-cyan-500/20 transition-all duration-300 group-hover:scale-105 group-hover:border-cyan-400/50 group-hover:shadow-xl group-hover:shadow-cyan-400/30">
-            <Image 
-              src="/ApiPilot.gif" 
-              alt="API Pilot" 
-              width={28} 
-              height={28}
-              className="relative z-10 transition-transform duration-300 group-hover:scale-110"
-              unoptimized
-            />
-            <div className="absolute inset-0 bg-gradient-to-br from-cyan-400/0 via-cyan-400/10 to-blue-400/0 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-          </div>
-
-          <div className="hidden min-w-0 sm:block">
-            <h1 className="flex items-center gap-1 text-base font-bold leading-none tracking-tight">
-              <span className="bg-gradient-to-r from-white via-cyan-100 to-white bg-clip-text text-transparent">
-                API
-              </span>
-              <span className="bg-gradient-to-r from-cyan-400 via-blue-400 to-cyan-400 bg-clip-text text-transparent animate-pulse">
-                Pilot
-              </span>
-            </h1>
-            <p className="mt-1 text-[10px] font-medium uppercase tracking-[0.15em] text-zinc-600">
-              API Testing Platform
-            </p>
-          </div>
+    <header className="flex h-14 w-full items-center justify-between gap-3 px-3 sm:px-4">
+      {/* Brand */}
+      <Link
+        href="/"
+        className="flex shrink-0 items-center gap-2.5 rounded-lg px-1.5 py-1 transition-colors hover:bg-white/[0.04]"
+      >
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/[0.1] bg-[#131722]">
+          <Image
+            src="/ApiPilot.gif"
+            alt="API Pilot"
+            width={24}
+            height={24}
+            className="h-6 w-6 object-contain"
+            unoptimized
+          />
         </div>
-      </div>
 
-      {/* Search Bar - Centered */}
-      <div className="mx-2 flex min-w-0 flex-1 justify-center sm:mx-4 lg:mx-6">
-        <div className="relative w-full max-w-md lg:max-w-lg">
+        <div className="hidden sm:block">
+          <span className="text-sm font-semibold tracking-tight text-white">
+            API<span className="text-indigo-400">Pilot</span>
+          </span>
+        </div>
+      </Link>
+
+      {/* Center Command Search */}
+      <div className="flex min-w-0 flex-1 justify-center px-1 sm:px-4">
+        <div className="w-full max-w-md">
           <SearchBar />
         </div>
       </div>
 
-      {/* Actions - Right Side with proper spacing */}
+      {/* Right Toolbar */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        <div className="hidden lg:block">
+        {/* Quick Environment Switcher */}
+        {environments && environments.length > 0 && (
+          <div className="hidden xl:block">
+            <Select
+              value={activeEnvironmentId || "none"}
+              onValueChange={(val) => {
+                if (!val || val === "none") {
+                  setActiveEnvironment(null);
+                  return;
+                }
+                const target = environments.find((e) => e.id === val);
+                if (target) {
+                  const vals =
+                    target.values &&
+                    typeof target.values === "object" &&
+                    !Array.isArray(target.values)
+                      ? Object.fromEntries(
+                          Object.entries(
+                            target.values as Record<string, unknown>,
+                          ).map(([k, v]) => [k, String(v ?? "")]),
+                        )
+                      : {};
+                  setActiveEnvironment({
+                    id: target.id,
+                    name: target.name,
+                    values: vals,
+                  });
+                }
+              }}
+            >
+              <SelectTrigger className="h-8 max-w-[150px] gap-1.5 border-white/[0.08] bg-[#131722] px-2.5 text-xs text-zinc-300">
+                <Braces className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span className="truncate">
+                  {activeEnv ? activeEnv.name : "No Env"}
+                </span>
+              </SelectTrigger>
+              <SelectContent
+                align="end"
+                className="w-44 border-white/[0.08] bg-[#11151f]"
+              >
+                <SelectItem value="none" className="text-xs text-zinc-400">
+                  No Environment
+                </SelectItem>
+                {environments.map((env) => (
+                  <SelectItem key={env.id} value={env.id} className="text-xs">
+                    {env.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
+        <div className="hidden md:block">
           <RequestHistory />
         </div>
-        
+
         <KeyboardShortcuts />
 
         <InviteMember />
@@ -72,7 +132,7 @@ const Header = ({ user, workspace }: Props) => {
           <WorkSpace />
         </div>
 
-        <div className="mx-1 hidden h-6 w-px bg-white/[0.07] sm:block" />
+        <div className="mx-0.5 hidden h-5 w-px bg-white/[0.08] sm:block" />
 
         <UserButton user={user} size="sm" />
       </div>

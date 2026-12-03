@@ -2,11 +2,17 @@
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { AlertCircle, Plug, PlugZap } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, Loader2, Plug, PlugZap, X } from "lucide-react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
-
 import { useWsStore } from "../hooks/useWs";
+import { cn } from "@/lib/utils";
+
+const QUICK_WS_PRESETS = [
+  { label: "Postman Echo", url: "wss://ws.postman-echo.com/raw" },
+  { label: "Echo WebSocket", url: "wss://echo.websocket.org" },
+  { label: "Localhost :8080", url: "ws://localhost:8080" },
+];
 
 const RealtimeConnectionBar = () => {
   const {
@@ -20,191 +26,144 @@ const RealtimeConnectionBar = () => {
     disconnect,
   } = useWsStore();
 
-  const [url, setUrl] = useState(connectedUrl || "");
+  const [draftUrl, setDraftUrl] = useState<string | null>(null);
+  const url =
+    draftUrl ?? connectedUrl ?? "wss://ws.postman-echo.com/raw";
 
-  // Keep local input in sync with the connected URL
-  useEffect(() => {
-    setUrl(connectedUrl || "");
-  }, [connectedUrl]);
+  const isBusy = status === "connecting" || status === "reconnecting";
 
-  const onConnect = useCallback(() => {
+  const onConnectToggle = useCallback(() => {
+    if (isConnected || isBusy) {
+      disconnect();
+      toast.info(isConnected ? "WebSocket disconnected" : "Connection cancelled");
+      return;
+    }
+
     const trimmedUrl = url.trim();
-
     if (!trimmedUrl) {
       toast.error("Please enter a WebSocket URL");
       return;
     }
 
-    if (isConnected) {
-      disconnect();
-      toast.success("WebSocket disconnected");
+    if (!/^wss?:\/\//i.test(trimmedUrl)) {
+      toast.error("WebSocket URL must start with ws:// or wss://");
       return;
     }
 
     connect(trimmedUrl, {
       onOpen: () => {
-        console.log("Successfully connected to:", trimmedUrl);
         toast.success("WebSocket connected");
       },
-
-      onClose: () => {
-        console.log("Disconnected from WebSocket");
-      },
-
-      onError: (error) => {
-        console.error("WebSocket connection error:", error);
-      },
-
-      onMessage: (event) => {
-        console.log("Received message:", event.data);
-      },
-
       autoReconnect: true,
-      reconnectDelay: 3000,
+      reconnectDelay: 2500,
     });
-  }, [url, isConnected, connect, disconnect]);
+  }, [url, isConnected, isBusy, connect, disconnect]);
 
-  const handleKeyPress = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
-        onConnect();
-      }
-    },
-    [onConnect],
-  );
-
-  const getConnectionColor = () => {
-    switch (status) {
-      case "connected":
-        return "bg-green-600 hover:bg-green-700";
-
-      case "connecting":
-      case "reconnecting":
-        return "bg-yellow-600 hover:bg-yellow-700";
-
-      case "error":
-        return "bg-red-600 hover:bg-red-700";
-
-      default:
-        return "bg-zinc-700 hover:bg-zinc-600";
-    }
-  };
-
-  const getConnectionIcon = () => {
-    switch (status) {
-      case "connected":
-        return <Plug className="h-4 w-4" />;
-
-      case "connecting":
-      case "reconnecting":
-        return <PlugZap className="h-4 w-4 animate-pulse" />;
-
-      case "error":
-        return <AlertCircle className="h-4 w-4" />;
-
-      default:
-        return <PlugZap className="h-4 w-4" />;
-    }
-  };
-
-  const getButtonText = () => {
-    switch (status) {
-      case "connected":
-        return "Disconnect";
-
-      case "connecting":
-        return "Connecting...";
-
-      case "reconnecting":
-        return `Reconnecting... (${reconnectAttempts}/${maxReconnectAttempts})`;
-
-      case "error":
-        return "Retry";
-
-      default:
-        return "Connect";
-    }
-  };
-
-  const getStatusText = () => {
-    switch (status) {
-      case "reconnecting":
-        return `reconnecting (${reconnectAttempts}/${maxReconnectAttempts})`;
-
-      default:
-        return status;
-    }
-  };
-
-  const isConnecting = status === "connecting" || status === "reconnecting";
+  const statusColor =
+    status === "connected"
+      ? "bg-emerald-500"
+      : isBusy
+        ? "bg-amber-500 animate-pulse"
+        : status === "error"
+          ? "bg-rose-500"
+          : "bg-zinc-600";
 
   return (
-    <div className="flex w-full items-center justify-between gap-3 rounded-md border border-zinc-800 bg-zinc-900 p-2">
-      {/* URL Input */}
-      <div className="min-w-0 flex-1">
-        <Input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          onKeyDown={handleKeyPress}
-          placeholder="Enter WebSocket URL (e.g., ws://localhost:8080)"
-          className="h-9 border-zinc-700 bg-zinc-800 text-sm text-white placeholder:text-zinc-500 focus-visible:ring-indigo-500"
-          disabled={isConnecting}
-        />
-      </div>
-
-      {/* Status + Button */}
-      <div className="flex shrink-0 items-center gap-3">
-        {/* Connection Status */}
-        <div className="flex max-w-52 flex-col items-end text-xs">
-          <div className="flex items-center gap-1.5 text-zinc-400">
-            <div
-              className={`h-2 w-2 rounded-full ${
-                status === "connected"
-                  ? "bg-green-500"
-                  : status === "connecting" || status === "reconnecting"
-                    ? "animate-pulse bg-yellow-500"
-                    : status === "error"
-                      ? "bg-red-500"
-                      : "bg-zinc-500"
-              }`}
-            />
-
-            <span className="capitalize">{getStatusText()}</span>
+    <div className="space-y-2.5">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex flex-1 items-center overflow-hidden rounded-lg border border-white/[0.09] bg-[#0e1118] focus-within:border-indigo-500/50 focus-within:ring-2 focus-within:ring-indigo-500/15">
+          <span className="flex h-10 items-center border-r border-white/[0.08] bg-white/[0.02] px-3 font-mono text-[11px] font-bold text-cyan-400">
+            WS
+          </span>
+          <Input
+            value={url}
+            onChange={(e) => setDraftUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                onConnectToggle();
+              }
+            }}
+            placeholder="wss://ws.postman-echo.com/raw"
+            disabled={isConnected}
+            className="h-10 flex-1 rounded-none border-0 bg-transparent px-3 font-mono text-xs text-zinc-100 shadow-none placeholder:text-zinc-600 focus-visible:ring-0 sm:text-[13px]"
+          />
+          <div className="hidden items-center gap-1.5 pr-3 text-[11px] text-zinc-400 md:flex">
+            <span className={cn("h-2 w-2 rounded-full", statusColor)} />
+            <span className="capitalize">
+              {status === "reconnecting"
+                ? `Reconnecting (${reconnectAttempts}/${maxReconnectAttempts})`
+                : status}
+            </span>
           </div>
-
-          {/* Connected URL */}
-          {connectedUrl && (
-            <div
-              className="max-w-52 truncate text-[10px] text-zinc-500"
-              title={connectedUrl}
-            >
-              {connectedUrl}
-            </div>
-          )}
-
-          {/* Error */}
-          {error && (
-            <div
-              className="max-w-52 truncate text-[10px] text-red-400"
-              title={error}
-            >
-              {error}
-            </div>
-          )}
         </div>
 
-        {/* Connect / Disconnect Button */}
         <Button
           type="button"
-          onClick={onConnect}
-          disabled={isConnecting}
-          className={`h-9 text-sm font-semibold text-white transition-colors ${getConnectionColor()}`}
+          onClick={onConnectToggle}
+          className={cn(
+            "h-10 min-w-[126px] gap-1.5 rounded-lg px-4 text-xs font-semibold text-white transition-colors",
+            isConnected
+              ? "bg-rose-600 hover:bg-rose-500"
+              : isBusy
+                ? "bg-amber-600 hover:bg-amber-500"
+                : "bg-indigo-600 hover:bg-indigo-500",
+          )}
         >
-          <span className="flex items-center gap-2">
-            {getConnectionIcon()}
-            {getButtonText()}
-          </span>
+          {isConnected ? (
+            <>
+              <Plug className="h-3.5 w-3.5" />
+              Disconnect
+            </>
+          ) : isBusy ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Cancel
+            </>
+          ) : status === "error" ? (
+            <>
+              <AlertCircle className="h-3.5 w-3.5" />
+              Retry
+            </>
+          ) : (
+            <>
+              <PlugZap className="h-3.5 w-3.5" />
+              Connect
+            </>
+          )}
         </Button>
+      </div>
+
+      {/* Presets & Error row */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-zinc-500">Quick servers:</span>
+          {QUICK_WS_PRESETS.map((preset) => (
+            <button
+              key={preset.url}
+              type="button"
+              disabled={isConnected}
+              onClick={() => setDraftUrl(preset.url)}
+              className="rounded-md border border-white/[0.06] bg-white/[0.02] px-2 py-0.5 font-mono text-[10px] text-zinc-400 transition-colors hover:border-indigo-500/30 hover:bg-indigo-500/10 hover:text-indigo-300 disabled:opacity-40"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        {error && (
+          <div className="flex items-center gap-1.5 text-xs text-rose-400">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => useWsStore.getState().setError(null)}
+              className="text-zinc-500 hover:text-zinc-300"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

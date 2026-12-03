@@ -1,17 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,48 +20,46 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Form, FormControl, FormField, FormItem } from "@/components/ui/form";
 import {
-  RotateCcw,
-  Copy,
-  Check,
-  Code,
   AlignLeft,
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Code,
+  Copy,
   FileText,
+  Loader2,
+  RotateCcw,
   Sparkles,
 } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-
 import { useGenerateJsonBody } from "@/modules/ai/hooks/ai-suggestion";
-import { useWorkspaceStore } from "@/modules/layout/store";
 import { useRequestPlaygroundStore } from "../store/useRequestStore";
 
-// Monaco Editor
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
+  loading: () => (
+    <div className="flex h-[240px] items-center justify-center bg-[#0b0e14] text-xs text-zinc-500">
+      Loading editor...
+    </div>
+  ),
 });
 
-// Schema
-const bodyEditorSchema = z.object({
-  contentType: z.enum(["application/json", "text/plain"]),
-  body: z.string().optional(),
-});
-
-// Types
-type BodyEditorFormData = z.infer<typeof bodyEditorSchema>;
+interface BodyData {
+  contentType: "application/json" | "text/plain";
+  body?: string;
+}
 
 interface BodyEditorProps {
   initialData?: {
     contentType?: "application/json" | "text/plain";
     body?: string;
   };
-
-  onSubmit: (data: BodyEditorFormData) => void;
-
+  onSubmit: (data: BodyData) => void;
   className?: string;
 }
 
-// Component
 const BodyEditor: React.FC<BodyEditorProps> = ({
   initialData = {
     contentType: "application/json",
@@ -72,94 +68,93 @@ const BodyEditor: React.FC<BodyEditorProps> = ({
   onSubmit,
   className,
 }) => {
+  const [contentType, setContentType] = useState<"application/json" | "text/plain">(
+    initialData.contentType || "application/json",
+  );
+  const [bodyValue, setBodyValue] = useState(initialData.body || "");
   const [copied, setCopied] = useState(false);
-
   const [showGenerateDialog, setShowGenerateDialog] = useState(false);
-
   const [prompt, setPrompt] = useState("");
 
-  const { selectedWorkspace } = useWorkspaceStore();
-
   const { tabs, activeTabId } = useRequestPlaygroundStore();
-
   const { mutateAsync, isPending } = useGenerateJsonBody();
 
-  // Form
-  const form = useForm<BodyEditorFormData>({
-    resolver: zodResolver(bodyEditorSchema),
+  const jsonValidation = useMemo(() => {
+    if (contentType !== "application/json" || !bodyValue.trim()) {
+      return { valid: true, error: null };
+    }
+    try {
+      JSON.parse(bodyValue);
+      return { valid: true, error: null };
+    } catch (err) {
+      return {
+        valid: false,
+        error: err instanceof Error ? err.message : "Invalid JSON",
+      };
+    }
+  }, [contentType, bodyValue]);
 
-    defaultValues: {
-      contentType: initialData.contentType || "application/json",
-
-      body: initialData.body || "",
-    },
-  });
-
-  const contentType = form.watch("contentType");
-
-  const bodyValue = form.watch("body");
-
-  // Editor Change
-  const handleEditorChange = (value?: string) => {
-    form.setValue("body", value || "", {
-      shouldValidate: true,
-    });
+  const syncBody = (
+    nextBody: string,
+    nextType: "application/json" | "text/plain" = contentType,
+  ) => {
+    setBodyValue(nextBody);
+    onSubmit({ contentType: nextType, body: nextBody });
   };
 
-  // Copy Body
+  const handleContentTypeChange = (value: "application/json" | "text/plain") => {
+    setContentType(value);
+    onSubmit({ contentType: value, body: bodyValue });
+  };
+
   const handleCopy = async () => {
     if (!bodyValue) {
+      toast.info("Nothing to copy");
       return;
     }
-
     try {
       await navigator.clipboard.writeText(bodyValue);
-
       setCopied(true);
-
-      setTimeout(() => {
-        setCopied(false);
-      }, 2000);
-    } catch (error) {
-      console.error("Failed to copy body:", error);
+      toast.success("Request body copied");
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error("Failed to copy body");
     }
   };
 
-  // Open AI Generate Dialog
-  const handleGenerateClick = () => {
-    setShowGenerateDialog(true);
-  };
-
-  // Generate JSON Body
-  const onGenerateBody = async (promptText: string) => {
-    if (!promptText.trim()) {
-      return;
-    }
-
+  const handleFormat = () => {
+    if (contentType !== "application/json" || !bodyValue.trim()) return;
     try {
-      // Validate existing JSON if present.
-      if (bodyValue) {
-        try {
-          JSON.parse(bodyValue);
-        } catch (error) {
-          console.log("Invalid existing JSON, generating new schema");
-        }
-      }
+      const formatted = JSON.stringify(JSON.parse(bodyValue), null, 2);
+      syncBody(formatted);
+      toast.success("JSON formatted");
+    } catch {
+      toast.error("Cannot format invalid JSON");
+    }
+  };
 
+  const handleReset = () => {
+    syncBody("");
+  };
+
+  const onGenerateBody = async (promptText: string) => {
+    if (!promptText.trim()) return;
+    try {
       const activeTab = tabs.find((tab) => tab.id === activeTabId);
-
       const result = await mutateAsync({
         prompt: promptText,
-
         method: activeTab?.method || "POST",
-
         endpoint: activeTab?.url || "/",
-
         context: `Generate a JSON body with the following requirements: ${promptText}`,
       });
 
-      if (result?.jsonBody) {
-        form.setValue("body", JSON.stringify(result.jsonBody, null, 2));
+      if (result?.jsonBody !== undefined) {
+        const formatted =
+          typeof result.jsonBody === "string"
+            ? result.jsonBody
+            : JSON.stringify(result.jsonBody, null, 2);
+        syncBody(formatted, "application/json");
+        setContentType("application/json");
       }
 
       setShowGenerateDialog(false);
@@ -169,275 +164,226 @@ const BodyEditor: React.FC<BodyEditorProps> = ({
     }
   };
 
-  // Format JSON
-  const handleFormat = () => {
-    if (contentType !== "application/json" || !bodyValue) {
-      return;
-    }
-
-    try {
-      const formatted = JSON.stringify(JSON.parse(bodyValue), null, 2);
-
-      form.setValue("body", formatted);
-    } catch (error) {
-      console.error("Invalid JSON format");
-    }
-  };
-
-  // Reset Body
-  const handleReset = () => {
-    form.setValue("body", "");
-  };
-
-  // Content Type Options
-  const contentTypeOptions = [
-    {
-      value: "application/json" as const,
-      label: "application/json",
-      icon: Code,
-      description: "JSON data format",
-    },
-
-    {
-      value: "text/plain" as const,
-      label: "text/plain",
-      icon: FileText,
-      description: "Plain text format",
-    },
-  ];
-
-  // UI
   return (
     <div className={cn("w-full", className)}>
-      <Form {...form}>
-        <div className="overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900">
-          <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-4 py-3">
-            <div className="flex items-center gap-4">
-              <h3 className="text-sm font-medium text-zinc-200">
-                Raw Request Body
-              </h3>
+      <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#0b0e14]">
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-3 py-2">
+          <div className="flex items-center gap-2.5">
+            <Select
+              value={contentType}
+              onValueChange={(val) =>
+                handleContentTypeChange(
+                  (val as "application/json" | "text/plain") || "application/json",
+                )
+              }
+            >
+              <SelectTrigger className="h-7 w-[155px] border-white/[0.08] bg-[#131722] text-xs text-zinc-200">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-white/[0.08] bg-[#11151f]">
+                <SelectItem value="application/json" className="text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <Code className="h-3 w-3 text-indigo-400" />
+                    <span>application/json</span>
+                  </div>
+                </SelectItem>
+                <SelectItem value="text/plain" className="text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <FileText className="h-3 w-3 text-zinc-400" />
+                    <span>text/plain</span>
+                  </div>
+                </SelectItem>
+              </SelectContent>
+            </Select>
 
-              {/* Content Type */}
-              <div className="flex items-center gap-2 text-xs text-zinc-400">
-                <span>Content Type</span>
+            {contentType === "application/json" && bodyValue.trim().length > 0 && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  jsonValidation.valid
+                    ? "bg-emerald-500/10 text-emerald-400"
+                    : "bg-rose-500/10 text-rose-400",
+                )}
+                title={jsonValidation.error || "Valid JSON"}
+              >
+                {jsonValidation.valid ? (
+                  <>
+                    <CheckCircle2 className="h-3 w-3" />
+                    Valid JSON
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="h-3 w-3" />
+                    Invalid JSON
+                  </>
+                )}
+              </span>
+            )}
+          </div>
 
-                <FormField
-                  control={form.control}
-                  name="contentType"
-                  render={({ field }) => (
-                    <FormItem>
-                      <Select
-                        value={field.value}
-                        onValueChange={field.onChange}
-                      >
-                        <FormControl>
-                          <SelectTrigger className="h-7 w-[180px] border-zinc-600 bg-zinc-700 text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
+          <div className="flex items-center gap-1">
+            {contentType === "application/json" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowGenerateDialog(true)}
+                disabled={isPending}
+                className="h-7 gap-1.5 px-2 text-xs text-indigo-300 hover:bg-indigo-500/15 hover:text-indigo-200"
+                title="Generate JSON with AI"
+              >
+                {isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>AI Generate</span>
+              </Button>
+            )}
 
-                        <SelectContent className="border-zinc-600 bg-zinc-800">
-                          {contentTypeOptions.map((option) => (
-                            <SelectItem
-                              key={option.value}
-                              value={option.value}
-                              className="text-xs hover:bg-zinc-700 focus:bg-zinc-700"
-                            >
-                              <div className="flex items-center gap-2">
-                                <option.icon className="h-3 w-3" />
-
-                                <span>{option.label}</span>
-                              </div>
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </FormItem>
-                  )}
-                />
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center gap-1">
-              {/* AI Generate */}
-              {contentType === "application/json" && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleGenerateClick}
-                  disabled={isPending}
-                  className="h-7 px-2 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                  title="Generate JSON Body"
-                >
-                  <Sparkles
-                    className={cn(
-                      "h-3 w-3",
-                      isPending
-                        ? "animate-spin text-zinc-400"
-                        : "text-green-400",
-                    )}
-                  />
-                </Button>
-              )}
-
-              {/* Format */}
+            {contentType === "application/json" && (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={handleFormat}
-                className="h-7 px-2 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                title="Format JSON"
+                className="h-7 px-2 text-xs text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                title="Beautify JSON"
               >
-                <AlignLeft className="h-3 w-3" />
+                <AlignLeft className="h-3.5 w-3.5" />
               </Button>
-
-              {/* Copy */}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleCopy}
-                className="h-7 px-2 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                title="Copy content"
-              >
-                {copied ? (
-                  <Check className="h-3 w-3 text-green-400" />
-                ) : (
-                  <Copy className="h-3 w-3" />
-                )}
-              </Button>
-
-              {/* Reset */}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleReset}
-                className="h-7 px-2 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                title="Clear content"
-              >
-                <RotateCcw className="h-3 w-3" />
-              </Button>
-            </div>
-          </div>
-          <div className="relative h-80">
-            <FormField
-              control={form.control}
-              name="body"
-              render={({ field }) => (
-                <FormItem>
-                  <FormControl>
-                    <MonacoEditor
-                      height="320px"
-                      value={field.value || ""}
-                      language={
-                        contentType === "application/json"
-                          ? "json"
-                          : "plaintext"
-                      }
-                      theme="vs-dark"
-                      options={{
-                        automaticLayout: true,
-
-                        minimap: {
-                          enabled: false,
-                        },
-
-                        scrollBeyondLastLine: false,
-
-                        fontSize: 18,
-
-                        lineNumbers: "on",
-
-                        roundedSelection: false,
-
-                        padding: {
-                          top: 16,
-                          bottom: 16,
-                        },
-
-                        scrollbar: {
-                          vertical: "visible",
-                          horizontal: "visible",
-                          useShadows: false,
-                        },
-                      }}
-                      onChange={handleEditorChange}
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-          </div>
-          // Footer
-          <div className="flex items-center justify-between border-t border-zinc-700 bg-zinc-900 px-4 py-3">
-            <div className="text-xs text-zinc-400">
-              Lines: {bodyValue?.split("\n").length || 0}
-              {" | "}
-              Characters: {bodyValue?.length || 0}
-            </div>
+            )}
 
             <Button
               type="button"
+              variant="ghost"
               size="sm"
-              className="h-7 bg-indigo-400 text-white hover:bg-indigo-500"
-              onClick={() => form.handleSubmit(onSubmit)()}
+              onClick={handleCopy}
+              className="h-7 px-2 text-xs text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+              title="Copy body"
             >
-              Update Body
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleReset}
+              className="h-7 px-2 text-xs text-zinc-400 hover:bg-rose-500/10 hover:text-rose-400"
+              title="Clear body"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
             </Button>
           </div>
         </div>
-      </Form>
-      // Generate JSON Dialog
+
+        {/* Editor */}
+        <div className="relative h-[240px]">
+          <MonacoEditor
+            height="240px"
+            value={bodyValue}
+            language={contentType === "application/json" ? "json" : "plaintext"}
+            theme="vs-dark"
+            options={{
+              automaticLayout: true,
+              minimap: { enabled: false },
+              scrollBeyondLastLine: false,
+              fontSize: 13,
+              lineHeight: 20,
+              fontFamily:
+                "var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace",
+              lineNumbers: "on",
+              tabSize: 2,
+              wordWrap: "on",
+              roundedSelection: false,
+              padding: { top: 12, bottom: 12 },
+              scrollbar: {
+                vertical: "auto",
+                horizontal: "auto",
+                verticalScrollbarSize: 6,
+                horizontalScrollbarSize: 6,
+                useShadows: false,
+              },
+            }}
+            onChange={(value) => syncBody(value ?? "")}
+          />
+        </div>
+
+        {/* Status Footer */}
+        <div className="flex items-center justify-between border-t border-white/[0.06] bg-white/[0.015] px-3 py-1.5 text-[11px] text-zinc-500">
+          <span>
+            {bodyValue ? bodyValue.split("\n").length : 0} lines ·{" "}
+            {bodyValue.length} chars
+          </span>
+          <span className="text-zinc-600">Synced live to request</span>
+        </div>
+      </div>
+
+      {/* AI Generate Dialog */}
       <Dialog open={showGenerateDialog} onOpenChange={setShowGenerateDialog}>
-        <DialogContent className="border-zinc-800 bg-zinc-900 text-zinc-100 sm:max-w-[425px]">
+        <DialogContent className="border border-white/[0.08] bg-[#0e1118] text-zinc-100 sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Generate JSON Body</DialogTitle>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Sparkles className="h-4 w-4 text-indigo-400" />
+              Generate JSON Body with AI
+            </DialogTitle>
+            <DialogDescription className="text-xs text-zinc-400">
+              Describe the payload you want and AI will build a realistic JSON body.
+            </DialogDescription>
           </DialogHeader>
 
-          <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
-              <Label htmlFor="prompt">
-                What kind of JSON body do you need?
-              </Label>
-
-              <Input
-                id="prompt"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && prompt.trim() && !isPending) {
-                    e.preventDefault();
-                    onGenerateBody(prompt);
-                  }
-                }}
-                className="border-zinc-700 bg-zinc-800"
-                placeholder="e.g., Create a user registration body with email and password"
-              />
-            </div>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="ai-body-prompt" className="text-xs text-zinc-300">
+              Prompt
+            </Label>
+            <Input
+              id="ai-body-prompt"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && prompt.trim() && !isPending) {
+                  e.preventDefault();
+                  onGenerateBody(prompt);
+                }
+              }}
+              className="border-white/[0.08] bg-[#131722] text-sm text-zinc-100 placeholder:text-zinc-500"
+              placeholder="e.g., User signup payload with email, password, and profile"
+              autoFocus
+            />
           </div>
 
-          <DialogFooter>
+          <DialogFooter className="border-t border-white/[0.06] bg-[#0b0e14]">
             <Button
               type="button"
               variant="outline"
+              size="sm"
               onClick={() => setShowGenerateDialog(false)}
               disabled={isPending}
-              className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+              className="border-white/[0.08] bg-transparent text-zinc-300 hover:bg-white/[0.06]"
             >
               Cancel
             </Button>
-
             <Button
               type="button"
+              size="sm"
               onClick={() => onGenerateBody(prompt)}
               disabled={!prompt.trim() || isPending}
-              className="bg-indigo-500 hover:bg-indigo-600"
+              className="bg-indigo-600 text-white hover:bg-indigo-500"
             >
-              {isPending ? "Generating..." : "Generate"}
+              {isPending ? (
+                <>
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                "Generate"
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

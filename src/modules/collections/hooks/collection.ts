@@ -12,7 +12,7 @@ export function useCollections(workspaceId: string | undefined) {
     });
 }
 
-export function useCreateCollection(workspaceId: string, name: string) {
+export function useCreateCollection(workspaceId: string) {
     const queryClient = useQueryClient();
 
     return useMutation({
@@ -34,7 +34,7 @@ export function useDeleteCollection(collectionId: string) {
     })
 }
 
-export function useEditCollection(collectionId: string, name: string) {
+export function useEditCollection(collectionId: string) {
     const queryClient = useQueryClient();
 
     return useMutation({

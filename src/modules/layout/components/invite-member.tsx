@@ -16,18 +16,20 @@ const InviteMember = () => {
       return;
     }
 
-    // Navigate to the invites page
     router.push(`/workspace/${selectedWorkspace.id}/invites`);
   };
 
   return (
     <Button
+      type="button"
+      variant="outline"
+      size="sm"
       onClick={handleInviteClick}
-      className="group relative inline-flex h-9 w-9 items-center justify-center overflow-hidden rounded-xl border border-cyan-400/40 bg-gradient-to-br from-cyan-500/20 via-blue-500/20 to-purple-500/20 p-0 text-cyan-300 transition-all shadow-lg shadow-cyan-500/20 hover:border-cyan-400/60 hover:from-cyan-500/30 hover:via-blue-500/30 hover:to-purple-500/30 hover:shadow-xl hover:shadow-cyan-400/30 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
-      title="Invite Member"
+      title="Invite Team Members"
+      className="h-8 gap-1.5 rounded-lg border-white/[0.08] bg-[#131722] px-2.5 text-xs font-medium text-zinc-300 hover:border-indigo-500/40 hover:bg-indigo-500/10 hover:text-indigo-200"
     >
-      <UserPlus className="h-4 w-4 transition-all duration-300 group-hover:scale-110 group-hover:rotate-12 group-active:scale-95" />
-      <span className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-400/0 via-cyan-400/20 to-cyan-400/0 opacity-0 group-hover:opacity-100 transition-opacity animate-pulse" />
+      <UserPlus className="h-3.5 w-3.5 text-indigo-400" />
+      <span className="hidden lg:inline">Invite</span>
     </Button>
   );
 };

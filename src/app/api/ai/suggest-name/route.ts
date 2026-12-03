@@ -1,15 +1,21 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { suggestRequestName } from '@/lib/ai-agents';
+import { NextRequest, NextResponse } from "next/server";
+import { suggestRequestName } from "@/lib/ai-agents";
+import { currentUser } from "@/modules/authentication/actions";
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await currentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = await request.json();
     const { workspaceName, method, url, description } = body;
 
     if (!workspaceName || !method) {
       return NextResponse.json(
-        { error: 'Workspace name and method are required' },
-        { status: 400 }
+        { error: "Workspace name and method are required" },
+        { status: 400 },
       );
     }
 
@@ -17,22 +23,22 @@ export async function POST(request: NextRequest) {
       workspaceName,
       method,
       url,
-      description
+      description,
     });
 
     if (!result.success) {
       return NextResponse.json(
-        { error: result.error },
-        { status: 500 }
+        { error: result.error || "Failed to suggest request names" },
+        { status: 500 },
       );
     }
 
     return NextResponse.json(result.data);
   } catch (error) {
-    console.error('API Error:', error);
+    console.error("API Error:", error);
     return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
+      { error: "Internal server error" },
+      { status: 500 },
     );
   }
 }

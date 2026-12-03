@@ -1,22 +1,35 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { toast } from "sonner";
+import { Plus, Save, Terminal, Unplug, Zap } from "lucide-react";
 import RequestEditor from "./request-editor";
 import TabBar from "./tab-bar";
+import ImportCurlModal from "./import-curl-modal";
 import { useRequestPlaygroundStore } from "../store/useRequestStore";
-import { useState } from "react";
-import { toast } from "sonner";
 import SaveRequestToCollectionModal from "@/modules/collections/components/add-request-modal";
 import { REST_METHOD } from "../../../../prisma/generated/enums";
-import { Unplug, Save, Plus, Zap } from "lucide-react";
 import { useSaveRequest } from "../hooks/request";
+import { Button } from "@/components/ui/button";
 
 export default function PlaygroundPage() {
-  const { tabs, activeTabId, addTab } = useRequestPlaygroundStore();
+  const {
+    tabs,
+    activeTabId,
+    addTab,
+    markUnsaved,
+    hydrateFromStorage,
+    setImportCurlOpen,
+  } = useRequestPlaygroundStore();
+
+  useEffect(() => {
+    hydrateFromStorage();
+  }, [hydrateFromStorage]);
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
-
-  const { mutateAsync, isPending } = useSaveRequest(activeTab?.requestId!);
+  const { mutateAsync: saveExistingRequest, isPending: isSaving } =
+    useSaveRequest(activeTab?.requestId);
 
   const [showSaveModal, setShowSaveModal] = useState(false);
 
@@ -26,57 +39,67 @@ export default function PlaygroundPage() {
         name: "Untitled Request",
         method: REST_METHOD.GET,
         url: "https://echo.hoppscotch.io",
+        headers: "[]",
+        parameters: "[]",
+        body: "",
       };
     }
 
     return {
       name: activeTab.title || "Untitled Request",
       method: (activeTab.method as REST_METHOD) || REST_METHOD.GET,
-      url: activeTab.url || "https://echo.hoppscotch.io",
+      url: activeTab.url || "",
+      headers: activeTab.headers || "[]",
+      parameters: activeTab.parameters || "[]",
+      body: activeTab.body || "",
     };
+  };
+
+  const handleSaveRequest = async () => {
+    const store = useRequestPlaygroundStore.getState();
+    const currentTab = store.tabs.find((tab) => tab.id === store.activeTabId);
+
+    if (!currentTab) {
+      toast.error("No active request to save");
+      return;
+    }
+
+    if (currentTab.collectionId && currentTab.requestId) {
+      try {
+        await saveExistingRequest({
+          id: currentTab.requestId,
+          url: currentTab.url || "",
+          method: (currentTab.method as REST_METHOD) || REST_METHOD.GET,
+          name: currentTab.title || "Untitled Request",
+          body: currentTab.body || "",
+          headers: currentTab.headers || "[]",
+          parameters: currentTab.parameters || "[]",
+        });
+
+        markUnsaved(currentTab.id, false);
+        toast.success("Request saved");
+      } catch (err) {
+        console.error("Failed to update request:", err);
+        toast.error("Failed to save request");
+      }
+    } else {
+      setShowSaveModal(true);
+    }
   };
 
   // Save Request Hotkey
   useHotkeys(
     "ctrl+s, meta+s",
-    async (e) => {
+    (e) => {
       e.preventDefault();
       e.stopPropagation();
-
-      if (!activeTab) {
-        toast.error("No active request to save");
-        return;
-      }
-
-      // If request already belongs to a collection,
-      // update the existing request.
-      if (activeTab.collectionId) {
-        try {
-          await mutateAsync({
-            url: activeTab.url || "https://echo.hoppscotch.io",
-            method: activeTab.method as REST_METHOD,
-            name: activeTab.title || "Untitled Request",
-            body: activeTab.body,
-            headers: activeTab.headers,
-            parameters: activeTab.parameters,
-          });
-
-          toast.success("Request updated");
-        } catch (err) {
-          console.error("Failed to update request:", err);
-          toast.error("Failed to update request");
-        }
-      } else {
-        // Request is not inside a collection,
-        // so open the save-to-collection modal.
-        setShowSaveModal(true);
-      }
+      void handleSaveRequest();
     },
     {
       preventDefault: true,
       enableOnFormTags: true,
     },
-    [activeTab],
+    [handleSaveRequest],
   );
 
   // New Request Hotkey
@@ -85,317 +108,113 @@ export default function PlaygroundPage() {
     (e) => {
       e.preventDefault();
       e.stopPropagation();
-
       addTab();
-      toast.success("New request created");
+      toast.success("New request tab created");
     },
     {
       preventDefault: true,
       enableOnFormTags: true,
     },
-    [],
+    [addTab],
   );
 
-  // Empty State
+  // Empty State (when all tabs are closed)
   if (!activeTab) {
     return (
-      <div className="flex h-full flex-col items-center justify-center space-y-8 p-8">
-        {/* Icon */}
-        <div
-          className="
-            group
-            relative
-            flex
-            h-48
-            w-48
-            items-center
-            justify-center
-            rounded-3xl
-            border
-            border-white/[0.08]
-            bg-gradient-to-br
-            from-blue-500/5
-            to-cyan-500/5
-            shadow-[0_0_60px_rgba(59,130,246,0.08)]
-            transition-all
-            duration-500
-            hover:shadow-[0_0_80px_rgba(59,130,246,0.15)]
-          "
-        >
-          <div
-            className="
-              absolute
-              inset-0
-              rounded-3xl
-              bg-gradient-to-br
-              from-blue-500/10
-              to-cyan-500/10
-              opacity-0
-              transition-opacity
-              duration-500
-              group-hover:opacity-100
-            "
-          />
-          <Unplug
-            size={96}
-            className="
-              relative
-              text-cyan-500/60
-              transition-all
-              duration-500
-              group-hover:scale-110
-              group-hover:text-cyan-400
-            "
-          />
+      <div className="flex h-full flex-col items-center justify-center p-8 text-center">
+        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#0e1118] shadow-xl">
+          <Unplug className="h-7 w-7 text-indigo-400" />
         </div>
 
-        {/* Title */}
-        <div className="text-center">
-          <h3 className="mb-2 text-2xl font-semibold text-white">
-            No Active Request
-          </h3>
-          <p className="text-sm text-zinc-500">
-            Create a new request or open an existing one to get started
-          </p>
+        <h3 className="text-lg font-semibold tracking-tight text-white">
+          No open requests
+        </h3>
+        <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-zinc-500">
+          Open a saved request from your collections sidebar or start a fresh
+          HTTP request right away.
+        </p>
+
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+          <Button
+            type="button"
+            onClick={() => addTab()}
+            className="gap-2 bg-indigo-600 text-xs font-medium text-white hover:bg-indigo-500"
+          >
+            <Plus className="h-4 w-4" />
+            New Request
+            <kbd className="ml-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px]">
+              Ctrl+G
+            </kbd>
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setImportCurlOpen(true)}
+            className="gap-2 border-white/[0.09] bg-[#0e1118] text-xs font-medium text-zinc-200 hover:bg-white/[0.05]"
+          >
+            <Terminal className="h-3.5 w-3.5 text-indigo-400" />
+            Import cURL
+          </Button>
         </div>
 
-        {/* Shortcuts */}
-        <div className="grid gap-3 sm:grid-cols-2">
-          {/* New Request */}
-          <div
-            className="
-              group
-              flex
-              items-center
-              gap-4
-              rounded-xl
-              border
-              border-white/[0.08]
-              bg-gradient-to-r
-              from-purple-500/5
-              to-pink-500/5
-              p-4
-              transition-all
-              duration-200
-              hover:border-purple-500/30
-              hover:from-purple-500/10
-              hover:to-pink-500/10
-            "
+        <div className="mt-8 grid w-full max-w-md grid-cols-2 gap-2.5 text-left">
+          <button
+            type="button"
+            onClick={() => addTab()}
+            className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-[#0e1118] p-3 transition-colors hover:border-indigo-500/30 hover:bg-white/[0.03]"
           >
-            <div
-              className="
-                flex
-                h-12
-                w-12
-                items-center
-                justify-center
-                rounded-xl
-                bg-gradient-to-br
-                from-purple-500/20
-                to-pink-500/20
-                ring-1
-                ring-purple-400/30
-                transition-transform
-                duration-200
-                group-hover:scale-110
-              "
-            >
-              <Plus className="h-6 w-6 text-purple-400 transition-transform duration-300 group-hover:rotate-90" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">
+              <Plus className="h-4 w-4" />
             </div>
-
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2">
-                <kbd
-                  className="
-                    flex
-                    h-6
-                    min-w-6
-                    items-center
-                    justify-center
-                    rounded-md
-                    border
-                    border-white/[0.12]
-                    bg-gradient-to-b
-                    from-white/[0.08]
-                    to-white/[0.04]
-                    px-2
-                    text-xs
-                    font-semibold
-                    text-purple-400
-                    shadow-sm
-                  "
-                >
-                  Ctrl
-                </kbd>
-                <span className="text-xs text-zinc-600">+</span>
-                <kbd
-                  className="
-                    flex
-                    h-6
-                    min-w-6
-                    items-center
-                    justify-center
-                    rounded-md
-                    border
-                    border-white/[0.12]
-                    bg-gradient-to-b
-                    from-white/[0.08]
-                    to-white/[0.04]
-                    px-2
-                    text-xs
-                    font-semibold
-                    text-purple-400
-                    shadow-sm
-                  "
-                >
-                  G
-                </kbd>
-              </div>
-              <span className="text-sm font-medium text-zinc-300">
-                New Request
-              </span>
+            <div>
+              <p className="text-xs font-medium text-zinc-200">New Request</p>
+              <p className="text-[11px] text-zinc-500">Ctrl + G</p>
             </div>
-          </div>
+          </button>
 
-          {/* Save Request */}
-          <div
-            className="
-              group
-              flex
-              items-center
-              gap-4
-              rounded-xl
-              border
-              border-white/[0.08]
-              bg-gradient-to-r
-              from-blue-500/5
-              to-cyan-500/5
-              p-4
-              transition-all
-              duration-200
-              hover:border-blue-500/30
-              hover:from-blue-500/10
-              hover:to-cyan-500/10
-            "
-          >
-            <div
-              className="
-                flex
-                h-12
-                w-12
-                items-center
-                justify-center
-                rounded-xl
-                bg-gradient-to-br
-                from-blue-500/20
-                to-cyan-500/20
-                ring-1
-                ring-blue-400/30
-                transition-transform
-                duration-200
-                group-hover:scale-110
-              "
-            >
-              <Save className="h-6 w-6 text-blue-400 transition-transform duration-300 group-hover:-rotate-12" />
+          <div className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-[#0e1118] p-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-400">
+              <Save className="h-4 w-4" />
             </div>
-
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2">
-                <kbd
-                  className="
-                    flex
-                    h-6
-                    min-w-6
-                    items-center
-                    justify-center
-                    rounded-md
-                    border
-                    border-white/[0.12]
-                    bg-gradient-to-b
-                    from-white/[0.08]
-                    to-white/[0.04]
-                    px-2
-                    text-xs
-                    font-semibold
-                    text-blue-400
-                    shadow-sm
-                  "
-                >
-                  Ctrl
-                </kbd>
-                <span className="text-xs text-zinc-600">+</span>
-                <kbd
-                  className="
-                    flex
-                    h-6
-                    min-w-6
-                    items-center
-                    justify-center
-                    rounded-md
-                    border
-                    border-white/[0.12]
-                    bg-gradient-to-b
-                    from-white/[0.08]
-                    to-white/[0.04]
-                    px-2
-                    text-xs
-                    font-semibold
-                    text-blue-400
-                    shadow-sm
-                  "
-                >
-                  S
-                </kbd>
-              </div>
-              <span className="text-sm font-medium text-zinc-300">
-                Save Request
-              </span>
+            <div>
+              <p className="text-xs font-medium text-zinc-200">Save Request</p>
+              <p className="text-[11px] text-zinc-500">Ctrl + S</p>
             </div>
           </div>
         </div>
 
-        {/* Quick Tip */}
-        <div
-          className="
-            flex
-            items-center
-            gap-2
-            rounded-xl
-            border
-            border-cyan-500/20
-            bg-cyan-500/5
-            px-4
-            py-2.5
-          "
-        >
-          <Zap className="h-4 w-4 text-cyan-400" />
-          <p className="text-xs text-zinc-400">
-            Press{" "}
-            <kbd className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-cyan-400">
-              ⌘ ?
-            </kbd>{" "}
-            to see all keyboard shortcuts
-          </p>
+        <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-white/[0.06] bg-white/[0.02] px-3.5 py-1.5 text-[11px] text-zinc-500">
+          <Zap className="h-3.5 w-3.5 text-indigo-400" />
+          Press{" "}
+          <kbd className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-zinc-300">
+            ⌘ K
+          </kbd>{" "}
+          for quick command search
         </div>
+
+        <ImportCurlModal />
       </div>
     );
   }
-  // Main Playground
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col bg-[#090b10]">
       <TabBar />
 
-      <div className="flex-1 overflow-auto">
-        <RequestEditor />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <RequestEditor onSaveRequest={handleSaveRequest} isSaving={isSaving} />
       </div>
 
-      {/* Save Request Modal */}
       <SaveRequestToCollectionModal
         isModalOpen={showSaveModal}
         setIsModalOpen={setShowSaveModal}
         requestData={getCurrentRequestData()}
         initialName={getCurrentRequestData().name}
+        activeTabId={activeTab.id}
       />
+
+      <ImportCurlModal />
     </div>
   );
 }
