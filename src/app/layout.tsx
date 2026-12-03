@@ -54,18 +54,29 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       suppressHydrationWarning
       lang="en"
-      className={`${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${inter.variable} ${jetbrainsMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
+      <body className="min-h-full flex flex-col bg-background text-foreground">
         <QueryProvider>
           <ThemeProvider
             attribute="class"
-            defaultTheme="system"
-            enableSystem
+            defaultTheme="dark"
+            forcedTheme="dark"
             disableTransitionOnChange
           >
             <HotkeysProviders>
-              <Toaster />
+              <Toaster
+                theme="dark"
+                position="bottom-right"
+                richColors
+                toastOptions={{
+                  classNames: {
+                    toast:
+                      "border border-white/[0.08] bg-[#11151f] text-zinc-100 shadow-2xl",
+                    description: "text-zinc-400",
+                  },
+                }}
+              />
               {children}
             </HotkeysProviders>
           </ThemeProvider>

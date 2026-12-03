@@ -1,294 +1,306 @@
-import { create } from 'zustand'
-import { subscribeWithSelector } from 'zustand/middleware'
+import { create } from "zustand";
+import { subscribeWithSelector } from "zustand/middleware";
 
-type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error' | 'reconnecting'
+type ConnectionStatus =
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "error"
+  | "reconnecting";
 
-type WsMessage = {
-	id: string
-	type: 'sent' | 'received'
-	data: any
-	timestamp: Date
-	raw?: string
-}
+export type WsMessage = {
+  id: string;
+  type: "sent" | "received";
+  data: unknown;
+  timestamp: Date;
+  raw?: string;
+};
 
 type WsOptions = {
-	onOpen?: (ev: Event) => void
-	onMessage?: (ev: MessageEvent) => void
-	onClose?: (ev: CloseEvent) => void
-	onError?: (ev: Event | Error) => void
-	autoReconnect?: boolean
-	reconnectDelay?: number
-}
+  onOpen?: (ev: Event) => void;
+  onMessage?: (ev: MessageEvent) => void;
+  onClose?: (ev: CloseEvent) => void;
+  onError?: (ev: Event | Error) => void;
+  autoReconnect?: boolean;
+  reconnectDelay?: number;
+};
 
 interface WsStore {
-	// Connection state
-	ws: WebSocket | null
-	url: string | null
-	status: ConnectionStatus
-	error: string | null
+  ws: WebSocket | null;
+  url: string | null;
+  status: ConnectionStatus;
+  error: string | null;
+  messages: WsMessage[];
+  options: WsOptions;
+  reconnectAttempts: number;
+  maxReconnectAttempts: number;
+  reconnectTimeoutId: number | null;
+  manualDisconnect: boolean;
+  draftMessage: string;
 
-	// Messages
-	messages: WsMessage[]
+  isConnected: boolean;
+  isConnecting: boolean;
+  isReconnecting: boolean;
 
-	// Connection options
-	options: WsOptions
-
-	// Reconnection state
-	reconnectAttempts: number
-	maxReconnectAttempts: number
-	reconnectTimeoutId: number | null
-
-	// Editor draft (persist editor content globally)
-	draftMessage: string
-
-	// Computed getters
-	isConnected: boolean
-	isConnecting: boolean
-	isReconnecting: boolean
-
-	// Actions
-	connect: (url: string, options?: WsOptions) => void
-	disconnect: (code?: number, reason?: string) => void
-	send: (data: string | object) => boolean
-	clearMessages: () => void
-	setError: (error: string | null) => void
-	setDraftMessage: (message: string) => void
-
-	// Internal actions
-	setStatus: (status: ConnectionStatus) => void
-	addMessage: (message: Omit<WsMessage, 'id' | 'timestamp'>) => void
-	handleReconnect: () => void
-	getReadyState: () => number
+  connect: (url: string, options?: WsOptions, isRetry?: boolean) => void;
+  disconnect: (code?: number, reason?: string) => void;
+  send: (data: string | object) => boolean;
+  clearMessages: () => void;
+  setError: (error: string | null) => void;
+  setDraftMessage: (message: string) => void;
+  setStatus: (status: ConnectionStatus) => void;
+  addMessage: (message: Omit<WsMessage, "id" | "timestamp">) => void;
+  handleReconnect: () => void;
+  getReadyState: () => number;
 }
 
-// SSR-safe initial state
-const getInitialState = () => ({
-	ws: null,
-	url: null,
-	status: 'disconnected' as ConnectionStatus,
-	error: null,
-	messages: [],
-	isConnected: false,
-	draftMessage: '',
-	options: {},
-	reconnectAttempts: 0,
-	maxReconnectAttempts: 5,
-	reconnectTimeoutId: null,
-})
-
-// Create the store with computed values
 export const useWsStore = create<WsStore>()(
-	subscribeWithSelector((set, get) => ({
-		// Initial state
-		...getInitialState(),
+  subscribeWithSelector((set, get) => ({
+    ws: null,
+    url: null,
+    status: "disconnected",
+    error: null,
+    messages: [],
+    options: {},
+    reconnectAttempts: 0,
+    maxReconnectAttempts: 5,
+    reconnectTimeoutId: null,
+    manualDisconnect: false,
+    draftMessage: "",
+    isConnected: false,
+    isConnecting: false,
+    isReconnecting: false,
 
-		// Computed getters
-		get isConnected() {
-			return get().status === 'connected'
-		},
+    connect: (url: string, options: WsOptions = {}, isRetry = false) => {
+      const state = get();
 
-		get isConnecting() {
-			return get().status === 'connecting'
-		},
+      if (state.reconnectTimeoutId) {
+        clearTimeout(state.reconnectTimeoutId);
+      }
 
-		get isReconnecting() {
-			return get().status === 'reconnecting'
-		},
+      if (state.ws) {
+        state.ws.onclose = null;
+        state.ws.onerror = null;
+        state.ws.onmessage = null;
+        state.ws.onopen = null;
+        try {
+          state.ws.close(1000, "Reconnecting");
+        } catch {
+          // ignore
+        }
+      }
 
-		// Connect action
-		connect: (url: string, options: WsOptions = {}) => {
-			const state = get()
+      set({
+        url,
+        options,
+        status: isRetry ? "reconnecting" : "connecting",
+        isConnected: false,
+        isConnecting: !isRetry,
+        isReconnecting: isRetry,
+        manualDisconnect: false,
+        error: null,
+        reconnectTimeoutId: null,
+        ...(isRetry ? {} : { reconnectAttempts: 0 }),
+      });
 
-			// Close existing connection
-			if (state.ws) {
-				state.ws.close()
-			}
+      try {
+        const ws = new WebSocket(url);
 
-			// Clear existing timeout
-			if (state.reconnectTimeoutId) {
-				clearTimeout(state.reconnectTimeoutId)
-			}
+        set({ ws });
 
-			set({
-				url,
-				options,
-				status: 'connecting',
-				isConnected: false,
-				error: null,
-				reconnectAttempts: 0
-			})
+        ws.onopen = (event) => {
+          set({
+            ws,
+            status: "connected",
+            isConnected: true,
+            isConnecting: false,
+            isReconnecting: false,
+            error: null,
+            reconnectAttempts: 0,
+          });
+          options.onOpen?.(event);
+        };
 
-			try {
-				const ws = new WebSocket(url)
+        ws.onmessage = (event) => {
+          get().addMessage({
+            type: "received",
+            data: event.data,
+            raw: typeof event.data === "string" ? event.data : String(event.data),
+          });
+          options.onMessage?.(event);
+        };
 
-				ws.onopen = (event) => {
-					console.log('WebSocket connected to:', url)
-					set({
-						ws,
-						status: 'connected',
-						error: null,
-						isConnected: true,
-						reconnectAttempts: 0
-					})
-					options.onOpen?.(event)
-				}
+        ws.onclose = (event) => {
+          const current = get();
+          set({
+            ws: null,
+            isConnected: false,
+            isConnecting: false,
+          });
+          options.onClose?.(event);
 
-				ws.onmessage = (event) => {
-					console.log('WebSocket message received:', event.data)
+          if (
+            !current.manualDisconnect &&
+            options.autoReconnect &&
+            event.code !== 1000
+          ) {
+            get().handleReconnect();
+          } else {
+            set({
+              status: "disconnected",
+              isReconnecting: false,
+            });
+          }
+        };
 
-					// Add to message history
-					get().addMessage({
-						type: 'received',
-						data: event.data,
-						raw: event.data
-					})
+        ws.onerror = (event) => {
+          set({
+            status: "error",
+            isConnected: false,
+            isConnecting: false,
+            error: "Unable to connect to WebSocket server",
+          });
+          options.onError?.(event);
+        };
+      } catch (error) {
+        set({
+          ws: null,
+          status: "error",
+          isConnected: false,
+          isConnecting: false,
+          isReconnecting: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Invalid WebSocket URL",
+        });
+        options.onError?.(error as Error);
+      }
+    },
 
-					options.onMessage?.(event)
-				}
+    disconnect: (code = 1000, reason = "") => {
+      const state = get();
 
-				ws.onclose = (event) => {
-					console.log('WebSocket closed:', event.code, event.reason)
+      if (state.reconnectTimeoutId) {
+        clearTimeout(state.reconnectTimeoutId);
+      }
 
-					set({ ws: null })
-					options.onClose?.(event)
+      set({ manualDisconnect: true });
 
-					// Handle reconnection
-					if (options.autoReconnect && event.code !== 1000) {
-						get().handleReconnect()
-					} else {
-						set({ status: 'disconnected' })
-					}
-				}
+      if (state.ws) {
+        state.ws.onclose = null;
+        state.ws.onerror = null;
+        try {
+          state.ws.close(code, reason);
+        } catch {
+          // ignore
+        }
+      }
 
-				ws.onerror = (event) => {
-					console.error('WebSocket error:', event)
-					set({
-						status: 'error',
-						error: 'Connection error occurred'
-					})
-					options.onError?.(event)
-				}
+      set({
+        ws: null,
+        status: "disconnected",
+        isConnected: false,
+        isConnecting: false,
+        isReconnecting: false,
+        reconnectTimeoutId: null,
+        reconnectAttempts: 0,
+        error: null,
+      });
+    },
 
-			} catch (error) {
-				console.error('Failed to create WebSocket:', error)
-				set({
-					status: 'error',
-					error: error instanceof Error ? error.message : 'Failed to create WebSocket'
-				})
-				options.onError?.(error as Error)
-			}
-		},
+    send: (data: string | object) => {
+      const state = get();
 
-		// Disconnect action
-		disconnect: (code = 1000, reason = '') => {
-			const state = get()
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        return false;
+      }
 
-			if (state.reconnectTimeoutId) {
-				clearTimeout(state.reconnectTimeoutId)
-			}
+      try {
+        const message = typeof data === "string" ? data : JSON.stringify(data);
+        state.ws.send(message);
 
-			if (state.ws) {
-				state.ws.close(code, reason)
-			}
+        get().addMessage({
+          type: "sent",
+          data,
+          raw: message,
+        });
 
-			set({
-				ws: null,
-				status: 'disconnected',
-				isConnected: false,
-				reconnectTimeoutId: null,
-				reconnectAttempts: 0
-			})
-		},
+        return true;
+      } catch {
+        set({ error: "Failed to send message" });
+        return false;
+      }
+    },
 
-		// Send message action
-		send: (data: string | object) => {
-			const state = get()
+    clearMessages: () => set({ messages: [] }),
 
-			if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-				console.warn('WebSocket is not connected')
-				return false
-			}
+    setDraftMessage: (message: string) => set({ draftMessage: message }),
 
-			try {
-				const message = typeof data === 'string' ? data : JSON.stringify(data)
-				state.ws.send(message)
+    setError: (error: string | null) => set({ error }),
 
-				// Add to message history
-				get().addMessage({
-					type: 'sent',
-					data,
-					raw: message
-				})
+    setStatus: (status: ConnectionStatus) =>
+      set({
+        status,
+        isConnected: status === "connected",
+        isConnecting: status === "connecting",
+        isReconnecting: status === "reconnecting",
+      }),
 
-				console.log('WebSocket message sent:', message)
-				return true
-			} catch (error) {
-				console.error('Failed to send message:', error)
-				set({ error: 'Failed to send message' })
-				return false
-			}
-		},
+    addMessage: (message: Omit<WsMessage, "id" | "timestamp">) => {
+      const newMessage: WsMessage = {
+        ...message,
+        id: crypto.randomUUID(),
+        timestamp: new Date(),
+      };
 
-		// Clear messages
-		clearMessages: () => set({ messages: [] }),
+      set((state) => ({
+        messages: [...state.messages, newMessage].slice(-200),
+      }));
+    },
 
-		// Draft message (editor)
-		setDraftMessage: (message: string) => set({ draftMessage: message }),
+    handleReconnect: () => {
+      const state = get();
 
-		// Set error
-		setError: (error: string | null) => set({ error }),
+      if (state.manualDisconnect) return;
 
-		// Set status (internal)
-		setStatus: (status: ConnectionStatus) => set({ status }),
+      if (state.reconnectAttempts >= state.maxReconnectAttempts) {
+        set({
+          status: "error",
+          isConnected: false,
+          isConnecting: false,
+          isReconnecting: false,
+          error: `Max reconnection attempts (${state.maxReconnectAttempts}) reached`,
+        });
+        return;
+      }
 
-		// Add message (internal)
-		addMessage: (message: Omit<WsMessage, 'id' | 'timestamp'>) => {
-			const newMessage: WsMessage = {
-				...message,
-				id: crypto.randomUUID(),
-				timestamp: new Date()
-			}
+      const nextAttempt = state.reconnectAttempts + 1;
+      const delay =
+        (state.options.reconnectDelay || 2500) *
+        Math.pow(1.5, state.reconnectAttempts);
 
-			set(state => ({
-				messages: [...state.messages, newMessage].slice(-100) // Keep last 100 messages
-			}))
-		},
+      set({
+        status: "reconnecting",
+        isConnected: false,
+        isConnecting: false,
+        isReconnecting: true,
+        reconnectAttempts: nextAttempt,
+      });
 
-		// Handle reconnection (internal)
-		handleReconnect: () => {
-			const state = get()
+      const timeoutId = window.setTimeout(() => {
+        const latest = get();
+        if (latest.url && !latest.manualDisconnect) {
+          latest.connect(latest.url, latest.options, true);
+        }
+      }, delay);
 
-			if (state.reconnectAttempts >= state.maxReconnectAttempts) {
-				console.log('Max reconnection attempts reached')
-				set({
-					status: 'error',
-					error: 'Max reconnection attempts reached'
-				})
-				return
-			}
+      set({ reconnectTimeoutId: timeoutId });
+    },
 
-			const delay = (state.options.reconnectDelay || 3000) * Math.pow(1.5, state.reconnectAttempts)
-
-			set({
-				status: 'reconnecting',
-				reconnectAttempts: state.reconnectAttempts + 1
-			})
-
-			console.log(`Reconnecting in ${delay}ms (attempt ${state.reconnectAttempts + 1}/${state.maxReconnectAttempts})`)
-
-			const timeoutId = window.setTimeout(() => {
-				if (state.url) {
-					get().connect(state.url, state.options)
-				}
-			}, delay)
-
-			set({ reconnectTimeoutId: timeoutId })
-		},
-
-		// Get WebSocket ready state
-		getReadyState: () => {
-			const ws = get().ws
-			return ws ? ws.readyState : WebSocket.CLOSED
-		}
-	}))
-)
+    getReadyState: () => {
+      const ws = get().ws;
+      return ws ? ws.readyState : WebSocket.CLOSED;
+    },
+  })),
+);

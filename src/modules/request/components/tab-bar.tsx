@@ -1,25 +1,24 @@
 "use client";
 
-import { X, Plus } from "lucide-react";
+import { Plus, Terminal, X } from "lucide-react";
 import { useState } from "react";
-
 import { useRequestPlaygroundStore } from "../store/useRequestStore";
+import { getMethodStyle } from "../utils/method-styles";
 import AddNameModal from "./add-name-modal";
+import { cn } from "@/lib/utils";
 
 export default function TabBar() {
-  const { tabs, activeTabId, setActiveTab, addTab, closeTab } =
-    useRequestPlaygroundStore();
+  const {
+    tabs,
+    activeTabId,
+    setActiveTab,
+    addTab,
+    closeTab,
+    setImportCurlOpen,
+  } = useRequestPlaygroundStore();
 
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const [selectedTabId, setSelectedTabId] = useState<string | null>(null);
-
-  const requestColorMap: Record<string, string> = {
-    GET: "text-green-400",
-    POST: "text-blue-400",
-    PUT: "text-yellow-400",
-    DELETE: "text-red-400",
-    PATCH: "text-orange-400",
-  };
 
   const onDoubleClick = (tabId: string) => {
     setSelectedTabId(tabId);
@@ -33,104 +32,100 @@ export default function TabBar() {
 
   return (
     <>
-      <div className="flex h-11 min-h-11 items-center border-b border-zinc-800 bg-zinc-950">
-        {/* Tabs */}
+      <div className="flex h-10 min-h-10 items-center border-b border-white/[0.07] bg-[#0b0e14]">
         <div className="flex min-w-0 flex-1 items-center overflow-x-auto scrollbar-none">
           {tabs.map((tab) => {
             const isActive = activeTabId === tab.id;
+            const methodStyle = getMethodStyle(tab.method);
 
             return (
               <div
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 onDoubleClick={() => onDoubleClick(tab.id)}
-                title={`${tab.title} — Double-click to rename`}
-                className={`
-                  group relative flex h-11 min-w-[150px] max-w-[240px]
-                  cursor-pointer items-center gap-2 border-r border-zinc-800
-                  px-3 transition-colors
-                  ${
-                    isActive
-                      ? "bg-zinc-900 text-white"
-                      : "text-zinc-500 hover:bg-zinc-900/60 hover:text-zinc-300"
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    closeTab(tab.id);
                   }
-                `}
+                }}
+                title={`${tab.title} — Double-click to rename`}
+                className={cn(
+                  "group relative flex h-10 min-w-[140px] max-w-[220px] cursor-pointer items-center gap-2 border-r border-white/[0.06] px-3 transition-colors select-none",
+                  isActive
+                    ? "bg-[#090b10] text-zinc-100"
+                    : "text-zinc-500 hover:bg-white/[0.025] hover:text-zinc-300",
+                )}
               >
-                {/* Active indicator */}
                 {isActive && (
-                  <div className="absolute inset-x-0 top-0 h-0.5 bg-indigo-500" />
+                  <div className="absolute inset-x-0 top-0 h-[2px] bg-indigo-500" />
                 )}
 
-                {/* Method */}
                 <span
-                  className={`shrink-0 text-[10px] font-bold tracking-wide ${
-                    requestColorMap[tab.method] ?? "text-zinc-500"
-                  }`}
+                  className={cn(
+                    "shrink-0 font-mono text-[10px] font-bold tracking-tight",
+                    methodStyle.text,
+                  )}
                 >
                   {tab.method}
                 </span>
 
-                {/* Request name */}
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   <span
-                    className={`
-                      truncate text-xs font-medium
-                      ${isActive ? "text-zinc-200" : "text-zinc-400"}
-                    `}
+                    className={cn(
+                      "truncate text-xs font-medium",
+                      isActive ? "text-zinc-100" : "text-zinc-400",
+                    )}
                   >
                     {tab.title || "Untitled Request"}
                   </span>
 
-                  {/* Unsaved indicator */}
                   {tab.unsavedChanges && (
                     <span
-                      className="shrink-0 text-red-400"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
                       title="Unsaved changes"
-                    >
-                      •
-                    </span>
+                    />
                   )}
                 </div>
 
-                {/* Close */}
                 <button
                   type="button"
                   title="Close tab"
                   onClick={(event) => handleCloseTab(event, tab.id)}
-                  className={`
-                    flex size-5 shrink-0 items-center justify-center
-                    rounded transition-colors
-                    ${
-                      isActive
-                        ? "text-zinc-500 hover:bg-zinc-800 hover:text-red-400"
-                        : "text-zinc-600 opacity-0 group-hover:opacity-100 hover:bg-zinc-800 hover:text-red-400"
-                    }
-                  `}
+                  className={cn(
+                    "flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors",
+                    isActive
+                      ? "text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-200"
+                      : "text-zinc-600 opacity-0 hover:bg-white/[0.08] hover:text-zinc-200 group-hover:opacity-100",
+                  )}
                 >
-                  <X className="size-3.5" />
+                  <X className="h-3 w-3" />
                 </button>
               </div>
             );
           })}
         </div>
 
-        {/* New Tab */}
         <button
           type="button"
-          onClick={addTab}
-          title="New request"
-          className="
-            flex h-11 w-11 shrink-0 items-center justify-center
-            border-l border-zinc-800 text-zinc-500
-            transition-colors
-            hover:bg-zinc-900 hover:text-white
-          "
+          onClick={() => setImportCurlOpen(true)}
+          title="Import cURL command"
+          className="flex h-10 shrink-0 items-center gap-1.5 border-l border-white/[0.06] px-2.5 text-[11px] font-medium text-zinc-400 transition-colors hover:bg-white/[0.05] hover:text-indigo-300"
         >
-          <Plus className="size-4" />
+          <Terminal className="h-3.5 w-3.5" />
+          <span className="hidden md:inline">cURL</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => addTab()}
+          title="New request tab (Ctrl+G)"
+          className="flex h-10 w-10 shrink-0 items-center justify-center border-l border-white/[0.06] text-zinc-400 transition-colors hover:bg-white/[0.05] hover:text-white"
+        >
+          <Plus className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Rename Modal */}
       {selectedTabId && (
         <AddNameModal
           isModalOpen={renameModalOpen}

@@ -1,18 +1,6 @@
-import { generateObject } from "ai";
-import { createOpenAI } from "@ai-sdk/openai";
 import { z } from "zod";
 import { env } from "./env";
 
-// OpenRouter configuration
-const openrouter = createOpenAI({
-  apiKey: env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || "",
-  baseURL: "https://openrouter.ai/api/v1",
-});
-
-// Use free Google Gemini model through OpenRouter
-const model = openrouter(env.OPENROUTER_DEFAULT_MODEL || "google/gemini-2.0-flash-exp:free");
-
-// TYPES
 export interface RequestSuggestionParams {
   workspaceName: string;
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -27,169 +15,308 @@ export interface JsonBodyGenerationParams {
   context?: string;
 }
 
-// Schema for request name suggestions
+export interface BuildRequestParams {
+  prompt: string;
+  workspaceName?: string;
+}
+
+export interface AnalyzeResponseParams {
+  method: string;
+  url: string;
+  status?: number;
+  statusText?: string;
+  duration?: number;
+  headers?: Record<string, string>;
+  body?: string;
+  error?: string;
+}
+
+export interface GenerateTestsParams {
+  method: string;
+  url: string;
+  status?: number;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
 const RequestNameSchema = z.object({
   suggestions: z
     .array(
       z.object({
-        name: z
-          .string()
-          .describe("Suggested request name"),
-
-        reasoning: z
-          .string()
-          .describe(
-            "Brief explanation of why this name was chosen"
-          ),
-
-        confidence: z
-          .number()
-          .min(0)
-          .max(1)
-          .describe(
-            "Confidence score for this suggestion"
-          ),
-      })
+        name: z.string().min(1),
+        reasoning: z.string().min(1),
+        confidence: z.number().min(0).max(1).default(0.85),
+      }),
     )
-    .length(3)
-    .describe(
-      "Three different name suggestions ordered by relevance"
-    ),
+    .min(1)
+    .max(5),
 });
 
-// Schema for JSON body generation
-const JsonBodySchema = z.object({
-  jsonBody: z
-    .string()
-    .describe(
-      "Generated JSON body as a valid JSON string"
-    ),
-
-  explanation: z
-    .string()
-    .describe(
-      "Brief explanation of the generated structure"
-    ),
-
-  suggestions: z
-    .array(z.string())
-    .describe(
-      "Alternative field suggestions or improvements"
-    ),
+const JsonBodyResponseSchema = z.object({
+  jsonBody: z.union([
+    z.string(),
+    z.record(z.string(), z.any()),
+    z.array(z.any()),
+  ]),
+  explanation: z.string().default("Generated JSON request payload"),
+  suggestions: z.array(z.string()).default([]),
 });
 
-// Structured JSON body schema
-const StructuredJsonBodySchema = z.object({
-  jsonBody: z
+const BuiltRequestSchema = z.object({
+  name: z.string().min(1),
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
+  url: z.string().min(1),
+  headers: z
+    .array(
+      z.object({
+        key: z.string(),
+        value: z.string(),
+        enabled: z.boolean().optional().default(true),
+      }),
+    )
+    .default([]),
+  parameters: z
+    .array(
+      z.object({
+        key: z.string(),
+        value: z.string(),
+        enabled: z.boolean().optional().default(true),
+      }),
+    )
+    .default([]),
+  body: z
+    .union([z.string(), z.record(z.string(), z.any()), z.array(z.any()), z.null()])
+    .optional(),
+  auth: z
     .object({
-      id: z.string().optional(),
-      name: z.string().optional(),
-      email: z.string().optional(),
-      data: z.any().optional(),
-      metadata: z
-        .record(z.string(), z.any())
-        .optional(),
+      type: z.enum(["none", "bearer", "basic", "apikey"]).default("none"),
+      token: z.string().optional(),
+      username: z.string().optional(),
+      password: z.string().optional(),
+      apiKeyName: z.string().optional(),
+      apiKeyValue: z.string().optional(),
+      apiKeyLocation: z.enum(["header", "query"]).optional(),
     })
-    .passthrough()
-    .describe(
-      "Generated JSON body structure"
-    ),
-
-  explanation: z
-    .string()
-    .describe(
-      "Brief explanation of the generated structure"
-    ),
-
-  suggestions: z
-    .array(z.string())
-    .describe(
-      "Alternative field suggestions or improvements"
-    ),
+    .optional(),
+  explanation: z.string().default("Generated ready-to-run HTTP request."),
 });
 
-// Agent 1: Suggest Request Names
-/**
- * Generates meaningful API request names
- * based on workspace context, HTTP method and URL.
- */
-export async function suggestRequestName({
-  workspaceName,
-  method,
-  url,
-  description,
-}: RequestSuggestionParams) {
+const ResponseAnalysisSchema = z.object({
+  summary: z.string().min(1),
+  healthStatus: z.enum(["healthy", "warning", "error"]).default("healthy"),
+  rootCause: z.string().optional(),
+  securityNotes: z.array(z.string()).default([]),
+  performanceNotes: z.array(z.string()).default([]),
+  suggestedFixes: z.array(z.string()).default([]),
+});
+
+const GeneratedAssertionsSchema = z.object({
+  assertions: z
+    .array(
+      z.object({
+        target: z.enum(["status", "duration", "header", "jsonpath", "body"]),
+        property: z.string().optional(),
+        operator: z.enum([
+          "equals",
+          "not_equals",
+          "contains",
+          "exists",
+          "less_than",
+          "greater_than",
+          "is_array",
+          "not_empty",
+        ]),
+        expected: z.string().optional(),
+      }),
+    )
+    .min(1)
+    .max(10),
+});
+
+const OPENROUTER_MODELS = [
+  env.OPENROUTER_DEFAULT_MODEL || "google/gemini-2.0-flash-exp:free",
+  "google/gemini-2.0-flash-lite-001",
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "openai/gpt-4o-mini",
+];
+
+function extractJsonObject(rawText: string): unknown {
+  const trimmed = rawText.trim();
+  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
+
   try {
-    const prompt = `
-You are an AI assistant helping developers name their API requests.
+    return JSON.parse(candidate);
+  } catch {
+    const startIdx = candidate.indexOf("{");
+    const endIdx = candidate.lastIndexOf("}");
+    if (startIdx !== -1 && endIdx > startIdx) {
+      return JSON.parse(candidate.slice(startIdx, endIdx + 1));
+    }
+    throw new Error("AI response did not contain valid JSON");
+  }
+}
 
-The request belongs to a workspace called "${workspaceName}".
+async function callOpenRouterJson<T>(
+  systemPrompt: string,
+  userPrompt: string,
+  schema: z.ZodType<T>,
+  temperature = 0.4,
+): Promise<T> {
+  const apiKey = env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    throw new Error("OPENROUTER_API_KEY is not configured");
+  }
 
-  Context:
+  const uniqueModels = Array.from(new Set(OPENROUTER_MODELS.filter(Boolean)));
+  let lastError: Error | null = null;
 
-- HTTP Method: ${method}
-- Workspace: ${workspaceName}
-- URL: ${url || "Not provided"}
-- Description: ${description || "Not provided"}
+  for (const modelId of uniqueModels) {
+    try {
+      const response = await fetch(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+            "HTTP-Referer": env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+            "X-Title": "API Pilot",
+          },
+          body: JSON.stringify({
+            model: modelId,
+            temperature,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+          }),
+        },
+      );
 
-Generate exactly 3 concise and descriptive request names.
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        lastError = new Error(
+          `OpenRouter (${modelId}) failed (${response.status}): ${errBody.slice(0, 180)}`,
+        );
+        continue;
+      }
 
-  Requirements:
+      const payload = await response.json();
+      const content = payload?.choices?.[0]?.message?.content;
 
-1. Reflect the HTTP method and purpose of the request.
-2. Be relevant to the workspace context.
-3. Follow common REST API naming conventions.
-4. Be professional and clear.
-5. Keep each name between 2 and 6 words.
-6. Avoid unnecessary words.
-7. Make the names easy for developers to understand.
-8. Prefer names such as:
-- Get User Profile
-  - Create New User
-    - Update User Profile
-      - Delete User
-        - Fetch Products
-          - Create Order
+      if (!content || typeof content !== "string") {
+        lastError = new Error(`Empty response from model ${modelId}`);
+        continue;
+      }
 
-Consider the workspace theme and URL when generating the names.
+      const parsed = extractJsonObject(content);
+      return schema.parse(parsed);
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+    }
+  }
 
-Return exactly 3 different suggestions.
-`;
+  throw lastError || new Error("All AI models failed to respond");
+}
 
-    const result = await generateObject({
-      model: model as any,
-      schema: RequestNameSchema,
-      prompt,
-      temperature: 0.7,
-    });
+function buildHeuristicNameSuggestions(params: RequestSuggestionParams) {
+  const methodVerbMap: Record<string, [string, string, string]> = {
+    GET: ["Get", "Fetch", "List"],
+    POST: ["Create", "Submit", "Add"],
+    PUT: ["Update", "Replace", "Save"],
+    PATCH: ["Patch", "Modify", "Update"],
+    DELETE: ["Delete", "Remove", "Archive"],
+  };
 
-    return {
-      success: true,
-      data: result.object,
-      error: null,
-    };
-  } catch (error) {
-    console.error(
-      "Error generating request name suggestions:",
-      error
+  const verbs = methodVerbMap[params.method] || ["Call", "Execute", "Run"];
+  let resource = "Resource";
+
+  if (params.url) {
+    try {
+      const parsed = new URL(
+        params.url.startsWith("http")
+          ? params.url
+          : `https://example.com/${params.url}`,
+      );
+      const segments = parsed.pathname
+        .split("/")
+        .filter(
+          (s) =>
+            s &&
+            !s.startsWith(":") &&
+            !s.startsWith("{") &&
+            !/^v\d+$/i.test(s) &&
+            !/^\d+$/.test(s),
+        );
+      const last = segments[segments.length - 1];
+      if (last) {
+        resource = last
+          .replace(/[-_]+/g, " ")
+          .replace(/\b\w/g, (ch) => ch.toUpperCase());
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    suggestions: [
+      {
+        name: `${verbs[0]} ${resource}`,
+        reasoning: `Clear REST naming convention for ${params.method} ${resource}`,
+        confidence: 0.9,
+      },
+      {
+        name: `${verbs[1]} ${resource} Details`,
+        reasoning: `Descriptive label tailored to ${params.workspaceName}`,
+        confidence: 0.82,
+      },
+      {
+        name: `${verbs[2]} ${resource} Endpoint`,
+        reasoning: `Alternative action-oriented request name`,
+        confidence: 0.76,
+      },
+    ],
+  };
+}
+
+export async function suggestRequestName(params: RequestSuggestionParams) {
+  try {
+    const systemPrompt = `You are an expert API developer assistant. Always respond with valid JSON matching:
+{
+  "suggestions": [
+    { "name": "string (2-6 words)", "reasoning": "string", "confidence": 0.95 }
+  ]
+}
+Provide exactly 3 concise, professional REST API request names.`;
+
+    const userPrompt = `Workspace: ${params.workspaceName}
+HTTP Method: ${params.method}
+URL: ${params.url || "Not provided"}
+Description: ${params.description || "Not provided"}
+
+Return 3 relevant request name suggestions as JSON.`;
+
+    const data = await callOpenRouterJson(
+      systemPrompt,
+      userPrompt,
+      RequestNameSchema,
+      0.6,
     );
 
+    return { success: true, data, error: null };
+  } catch (error) {
+    console.warn("AI suggestRequestName fallback triggered:", error);
     return {
-      success: false,
-      data: null,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error occurred",
+      success: true,
+      data: buildHeuristicNameSuggestions(params),
+      error: null,
     };
   }
 }
 
-// Agent 2: Generate JSON Request Body
-/**
- * Generates JSON request bodies based on
- * user prompts and API context.
- */
 export async function generateJsonBody({
   prompt,
   method = "POST",
@@ -197,272 +324,413 @@ export async function generateJsonBody({
   context,
 }: JsonBodyGenerationParams) {
   try {
-    const systemPrompt = `
-You are an expert AI assistant that generates JSON request bodies for API calls.
+    const systemPrompt = `You are an expert API developer assistant that generates realistic JSON request payloads.
+Always respond with valid JSON matching:
+{
+  "jsonBody": { ... realistic JSON object or array ... },
+  "explanation": "Brief summary of the generated payload",
+  "suggestions": ["Optional improvement tip 1", "Optional improvement tip 2"]
+}`;
 
-API Context:
-- HTTP Method: ${method}
-- Endpoint: ${endpoint || "Not specified"}
-- Additional Context: ${context || "None"}
+    const userPrompt = `HTTP Method: ${method}
+Endpoint: ${endpoint || "Not specified"}
+Additional Context: ${context || "None"}
+User Request: ${prompt}
 
-User Request:
-${prompt}
+Generate a clean, realistic, ready-to-send JSON payload.`;
 
-Guidelines:
-1. Generate realistic and well - structured JSON.
-2. Match the user's requested functionality.
-3. Use appropriate JSON data types:
-- strings
-  - numbers
-  - booleans
-  - arrays
-  - objects
-4. Use realistic example values.
-5. Follow common JSON and REST API conventions.
-6. Consider the HTTP method.
-7. Consider the endpoint.
-8. Use meaningful field names.
-9. Include nested objects or arrays when appropriate.
-10. Keep the structure practical and ready to use.
-11. Do not add unnecessary fields.
-12. Return valid JSON.
-
-IMPORTANT:
-The jsonBody field MUST contain a valid JSON string.
-
-The result must be parseable using:
-
-JSON.parse(jsonBody)
-  `;
-
-    const result = await generateObject({
-      model: model as any,
-      schema: JsonBodySchema,
-      prompt: systemPrompt,
-      temperature: 0.3,
-    });
-
-    // Parse JSON string returned by the model
-    let parsedJsonBody: unknown;
-
-    try {
-      parsedJsonBody = JSON.parse(
-        result.object.jsonBody
-      );
-    } catch {
-      // Keep original string if parsing fails
-      parsedJsonBody = result.object.jsonBody;
-    }
-
-    return {
-      success: true,
-
-      data: {
-        ...result.object,
-        jsonBody: parsedJsonBody,
-      },
-
-      error: null,
-    };
-  } catch (error) {
-    console.error(
-      "Error generating JSON body:",
-      error
+    const data = await callOpenRouterJson(
+      systemPrompt,
+      userPrompt,
+      JsonBodyResponseSchema,
+      0.3,
     );
 
-    return {
-      success: false,
-      data: null,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error occurred",
-    };
-  }
-}
-
-// Agent 3: Generate Smart JSON Request Body
-/**
- * Generates more detailed and production-oriented
- * JSON request bodies.
- */
-export async function generateSmartJsonBody({
-  prompt,
-  method = "POST",
-  endpoint,
-  context,
-  existingSchema,
-}: JsonBodyGenerationParams & {
-  existingSchema?: Record<string, any>;
-}) {
-  try {
-    const enhancedPrompt = `
-You are an expert API developer creating JSON request bodies.
-
-Request Details:
-
-- HTTP Method: ${method}
-- Endpoint: ${endpoint || "Not specified"}
-- User Prompt: ${prompt}
-- Context: ${context || "None provided"}
-
-${existingSchema
-        ? `Reference Schema:
-
-${JSON.stringify(existingSchema, null, 2)}`
-        : ""
+    let parsedJsonBody: unknown = data.jsonBody;
+    if (typeof data.jsonBody === "string") {
+      try {
+        parsedJsonBody = JSON.parse(data.jsonBody);
+      } catch {
+        parsedJsonBody = data.jsonBody;
       }
-
-Create a JSON request body that:
-
-1. Matches the user's intent exactly.
-2. Uses realistic example data.
-3. Follows common REST API conventions.
-4. Uses meaningful property names.
-5. Uses appropriate data types.
-6. Considers the HTTP method.
-7. Considers the endpoint.
-8. Uses validation - friendly values.
-9. Includes nested objects when appropriate.
-10. Includes arrays when appropriate.
-11. Avoids unnecessary complexity.
-12. Is practical for developers.
-
-Do not create random or unrelated fields.
-
-  IMPORTANT:
-
-Return jsonBody as a valid JSON string that can be parsed using:
-
-JSON.parse(jsonBody)
-  `;
-
-    const result = await generateObject({
-      model: model as any,
-      schema: JsonBodySchema,
-      prompt: enhancedPrompt,
-      temperature: 0.4,
-    });
-
-    // Parse generated JSON
-    let parsedJsonBody: unknown;
-
-    try {
-      parsedJsonBody = JSON.parse(
-        result.object.jsonBody
-      );
-    } catch {
-      parsedJsonBody = result.object.jsonBody;
     }
 
     return {
       success: true,
-
       data: {
-        ...result.object,
+        ...data,
         jsonBody: parsedJsonBody,
       },
-
       error: null,
     };
   } catch (error) {
-    console.error(
-      "Error generating smart JSON body:",
-      error
-    );
-
+    console.error("Error generating JSON body:", error);
     return {
       success: false,
       data: null,
       error:
         error instanceof Error
           ? error.message
-          : "Unknown error occurred",
+          : "Failed to generate JSON body",
     };
   }
 }
 
-// Agent 4: Generate Structured JSON Request Body
-/**
- * Generates a structured JSON object.
- *
- * Useful when you want the model to directly return
- * an object instead of a JSON string.
- */
-export async function generateStructuredJsonBody({
+export async function generateSmartJsonBody(
+  params: JsonBodyGenerationParams & { existingSchema?: Record<string, unknown> },
+) {
+  const schemaContext = params.existingSchema
+    ? `Reference Schema: ${JSON.stringify(params.existingSchema)}`
+    : params.context;
+  return generateJsonBody({
+    ...params,
+    context: schemaContext,
+  });
+}
+
+function buildHeuristicRequestFromPrompt(prompt: string) {
+  const lower = prompt.toLowerCase();
+  const method = lower.includes("delete") || lower.includes("remove")
+    ? "DELETE"
+    : lower.includes("patch")
+      ? "PATCH"
+      : lower.includes("put") || lower.includes("replace")
+        ? "PUT"
+        : lower.includes("post") || lower.includes("create") || lower.includes("submit")
+          ? "POST"
+          : "GET";
+
+  const urlMatch = prompt.match(/https?:\/\/[^\s"'<>]+/i);
+  let url = urlMatch ? urlMatch[0] : "https://jsonplaceholder.typicode.com/posts";
+  let name = "Generated API Request";
+
+  if (!urlMatch) {
+    if (lower.includes("github")) {
+      url = "https://api.github.com/users/vercel/repos";
+      name = "Fetch GitHub Repositories";
+    } else if (lower.includes("weather")) {
+      url = "https://api.open-meteo.com/v1/forecast";
+      name = "Get Weather Forecast";
+    } else if (lower.includes("user")) {
+      url = "https://jsonplaceholder.typicode.com/users";
+      name = method === "POST" ? "Create User" : "List Users";
+    } else if (lower.includes("stripe")) {
+      url = "https://api.stripe.com/v1/customers";
+      name = method === "POST" ? "Create Stripe Customer" : "List Stripe Customers";
+    } else {
+      name = `${method} API Endpoint`;
+    }
+  }
+
+  const needsAuth =
+    lower.includes("bearer") ||
+    lower.includes("token") ||
+    lower.includes("auth") ||
+    lower.includes("stripe");
+
+  return {
+    name,
+    method: method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    url,
+    headers:
+      method !== "GET"
+        ? [{ key: "Content-Type", value: "application/json", enabled: true }]
+        : [{ key: "Accept", value: "application/json", enabled: true }],
+    parameters: lower.includes("weather")
+      ? [
+          { key: "latitude", value: "37.77", enabled: true },
+          { key: "longitude", value: "-122.41", enabled: true },
+          { key: "current_weather", value: "true", enabled: true },
+        ]
+      : [],
+    body:
+      method !== "GET" && method !== "DELETE"
+        ? JSON.stringify({ title: "Sample Item", active: true }, null, 2)
+        : "",
+    auth: needsAuth
+      ? { type: "bearer" as const, token: "{{API_TOKEN}}" }
+      : { type: "none" as const },
+    explanation:
+      "Built using local heuristic fallback (configure or refresh OpenRouter quota for full AI synthesis).",
+  };
+}
+
+export async function buildRequestFromPrompt({
   prompt,
-  method = "POST",
-  endpoint,
-  context,
-}: JsonBodyGenerationParams) {
+  workspaceName = "API Workspace",
+}: BuildRequestParams) {
   try {
-    const systemPrompt = `
-You are an expert AI assistant that generates JSON request bodies for API calls.
+    const systemPrompt = `You are an expert API engineer. Convert the user's natural language description into a complete, ready-to-execute HTTP request JSON object.
+Respond strictly with valid JSON matching:
+{
+  "name": "Short descriptive name (2-5 words)",
+  "method": "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  "url": "Full realistic URL (use real public API URLs when named, or {{BASE_URL}}/... for custom APIs)",
+  "headers": [{ "key": "Header-Name", "value": "Header-Value", "enabled": true }],
+  "parameters": [{ "key": "param", "value": "value", "enabled": true }],
+  "body": { ... } or "" (empty string for GET/DELETE),
+  "auth": { "type": "none" | "bearer" | "basic" | "apikey", "token": "{{API_TOKEN}}" },
+  "explanation": "1-2 sentence summary of what this request does"
+}`;
 
-  Context:
+    const userPrompt = `Workspace: ${workspaceName}
+Request description: ${prompt}
 
-  - HTTP Method: ${method}
-- Endpoint: ${endpoint || "Not specified"}
-- Additional Context: ${context || "None"}
+Generate a complete, ready-to-send HTTP request.`;
 
-User Request:
-${prompt}
+    const data = await callOpenRouterJson(
+      systemPrompt,
+      userPrompt,
+      BuiltRequestSchema,
+      0.35,
+    );
 
-Generate a realistic JSON request body.
-
-  Requirements:
-
-1. Match the user's request.
-2. Use meaningful property names.
-3. Use realistic example values.
-4. Use correct JSON data types.
-5. Include nested objects when useful.
-6. Include arrays when useful.
-7. Consider the HTTP method.
-8. Consider the endpoint.
-9. Keep the result practical.
-10. Do not add unnecessary fields.
-
-You can include any properties that make sense for the request.
-Do not restrict the response to predefined fields.
-`;
-
-    const result = await generateObject({
-      model: model as any,
-      schema: StructuredJsonBodySchema,
-      prompt: systemPrompt,
-      temperature: 0.3,
-    });
+    const formattedBody =
+      data.body === null || data.body === undefined
+        ? ""
+        : typeof data.body === "string"
+          ? data.body
+          : JSON.stringify(data.body, null, 2);
 
     return {
       success: true,
-      data: result.object,
+      data: {
+        ...data,
+        body: formattedBody,
+      },
       error: null,
     };
   } catch (error) {
-    console.error(
-      "Error generating structured JSON body:",
-      error
-    );
-
+    console.warn("AI buildRequestFromPrompt fallback triggered:", error);
     return {
-      success: false,
-      data: null,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error occurred",
+      success: true,
+      data: buildHeuristicRequestFromPrompt(prompt),
+      error: null,
     };
   }
 }
 
-// Agent 5: Validate Generated JSON
-/**
- * Validates generated JSON data.
- */
-export function validateGeneratedJson(
-  jsonBody: Record<string, any>
-): {
+function buildHeuristicResponseAnalysis(params: AnalyzeResponseParams) {
+  const status = params.status ?? 0;
+  const headersLower = Object.fromEntries(
+    Object.entries(params.headers || {}).map(([k, v]) => [k.toLowerCase(), v]),
+  );
+
+  const securityNotes: string[] = [];
+  const performanceNotes: string[] = [];
+  const suggestedFixes: string[] = [];
+
+  if (!headersLower["strict-transport-security"] && params.url.startsWith("https")) {
+    securityNotes.push("Missing Strict-Transport-Security (HSTS) header.");
+  }
+  if (!headersLower["x-content-type-options"]) {
+    securityNotes.push("Missing X-Content-Type-Options: nosniff header.");
+  }
+  if (headersLower["access-control-allow-origin"] === "*") {
+    securityNotes.push("CORS allows wildcard origin (*); restrict in production if serving private data.");
+  }
+
+  if (typeof params.duration === "number") {
+    if (params.duration > 1500) {
+      performanceNotes.push(`Slow response latency (${params.duration}ms). Consider caching, pagination, or DB indexing.`);
+    } else if (params.duration < 300) {
+      performanceNotes.push(`Fast response time (${params.duration}ms).`);
+    } else {
+      performanceNotes.push(`Moderate response latency (${params.duration}ms).`);
+    }
+  }
+
+  if (params.error || status === 0) {
+    suggestedFixes.push("Verify the hostname, protocol (http/https), and that the target server is reachable.");
+    return {
+      summary: `The ${params.method} request to ${params.url} failed before receiving an HTTP response.`,
+      healthStatus: "error" as const,
+      rootCause: params.error || "Network or DNS connection failure.",
+      securityNotes,
+      performanceNotes,
+      suggestedFixes,
+    };
+  }
+
+  if (status === 401 || status === 403) {
+    suggestedFixes.push("Open the Auth tab and configure a valid Bearer token, Basic credentials, or API key.");
+    suggestedFixes.push("Confirm your token hasn't expired and has sufficient scopes/permissions.");
+  } else if (status === 404) {
+    suggestedFixes.push("Double-check the endpoint path, version prefix (e.g. /v1), and resource ID.");
+  } else if (status === 400 || status === 422) {
+    suggestedFixes.push("Validate required JSON body fields, data types, and Content-Type: application/json header.");
+  } else if (status >= 500) {
+    suggestedFixes.push("The upstream server encountered an internal error. Check server logs or retry with a minimal payload.");
+  }
+
+  const healthStatus =
+    status >= 200 && status < 300
+      ? ("healthy" as const)
+      : status >= 400 && status < 500
+        ? ("warning" as const)
+        : ("error" as const);
+
+  return {
+    summary: `Received HTTP ${status} ${params.statusText || ""} from ${params.method} ${params.url} in ${params.duration ?? 0}ms.`.trim(),
+    healthStatus,
+    rootCause:
+      status >= 400
+        ? `Server returned ${status} ${params.statusText || "error"}. Inspect the response body for field-level details.`
+        : undefined,
+    securityNotes,
+    performanceNotes,
+    suggestedFixes,
+  };
+}
+
+export async function analyzeApiResponse(params: AnalyzeResponseParams) {
+  try {
+    const truncatedBody = (params.body || "").slice(0, 3500);
+
+    const systemPrompt = `You are a senior backend & API reliability engineer. Analyze the HTTP request and response and return structured diagnostics.
+Respond strictly with valid JSON matching:
+{
+  "summary": "Clear 1-2 sentence explanation of what happened and what the payload contains",
+  "healthStatus": "healthy" | "warning" | "error",
+  "rootCause": "If status >= 400 or network error, explain the likely cause clearly (omit if healthy)",
+  "securityNotes": ["Up to 3 concise security header / auth observations"],
+  "performanceNotes": ["Up to 2 concise latency / caching / payload size observations"],
+  "suggestedFixes": ["Up to 3 concrete, actionable next steps"]
+}`;
+
+    const userPrompt = `Request: ${params.method} ${params.url}
+Status: ${params.status ?? 0} ${params.statusText || ""}
+Latency: ${params.duration ?? 0}ms
+Network Error: ${params.error || "None"}
+Response Headers: ${JSON.stringify(params.headers || {})}
+Response Body (truncated):
+${truncatedBody || "(empty)"}`;
+
+    const data = await callOpenRouterJson(
+      systemPrompt,
+      userPrompt,
+      ResponseAnalysisSchema,
+      0.3,
+    );
+
+    return { success: true, data, error: null };
+  } catch (error) {
+    console.warn("AI analyzeApiResponse fallback triggered:", error);
+    return {
+      success: true,
+      data: buildHeuristicResponseAnalysis(params),
+      error: null,
+    };
+  }
+}
+
+function buildHeuristicAssertions(params: GenerateTestsParams) {
+  const assertions: Array<{
+    target: "status" | "duration" | "header" | "jsonpath" | "body";
+    property?: string;
+    operator:
+      | "equals"
+      | "not_equals"
+      | "contains"
+      | "exists"
+      | "less_than"
+      | "greater_than"
+      | "is_array"
+      | "not_empty";
+    expected?: string;
+  }> = [
+    {
+      target: "status",
+      operator: "equals",
+      expected: String(params.status && params.status >= 200 && params.status < 300 ? params.status : 200),
+    },
+    {
+      target: "duration",
+      operator: "less_than",
+      expected: "2000",
+    },
+    {
+      target: "header",
+      property: "content-type",
+      operator: "contains",
+      expected: "json",
+    },
+  ];
+
+  if (params.body) {
+    try {
+      const parsed = JSON.parse(params.body);
+      if (Array.isArray(parsed)) {
+        assertions.push({
+          target: "jsonpath",
+          property: "length",
+          operator: "greater_than",
+          expected: "0",
+        });
+      } else if (parsed && typeof parsed === "object") {
+        const keys = Object.keys(parsed).slice(0, 3);
+        for (const key of keys) {
+          assertions.push({
+            target: "jsonpath",
+            property: key,
+            operator: "exists",
+          });
+        }
+      }
+    } catch {
+      assertions.push({
+        target: "body",
+        operator: "not_empty",
+      });
+    }
+  }
+
+  return { assertions };
+}
+
+export async function generateAssertionsForRequest(params: GenerateTestsParams) {
+  try {
+    const truncatedBody = (params.body || "").slice(0, 2500);
+
+    const systemPrompt = `You are a QA automation engineer generating executable API assertions.
+Respond strictly with valid JSON matching:
+{
+  "assertions": [
+    {
+      "target": "status" | "duration" | "header" | "jsonpath" | "body",
+      "property": "optional header name or dot/bracket JSON path like data.id or items[0].name",
+      "operator": "equals" | "not_equals" | "contains" | "exists" | "less_than" | "greater_than" | "is_array" | "not_empty",
+      "expected": "optional expected string value"
+    }
+  ]
+}
+Generate 4-6 high-value, realistic assertions based on the endpoint and sample response.`;
+
+    const userPrompt = `Request: ${params.method} ${params.url}
+Observed Status: ${params.status ?? 200}
+Headers: ${JSON.stringify(params.headers || {})}
+Sample Response Body:
+${truncatedBody || "(no sample response yet — infer sensible REST checks)"}`;
+
+    const data = await callOpenRouterJson(
+      systemPrompt,
+      userPrompt,
+      GeneratedAssertionsSchema,
+      0.3,
+    );
+
+    return { success: true, data, error: null };
+  } catch (error) {
+    console.warn("AI generateAssertions fallback triggered:", error);
+    return {
+      success: true,
+      data: buildHeuristicAssertions(params),
+      error: null,
+    };
+  }
+}
+
+export function validateGeneratedJson(jsonBody: Record<string, unknown>): {
   isValid: boolean;
   errors: string[];
   suggestions: string[];
@@ -471,86 +739,15 @@ export function validateGeneratedJson(
   const suggestions: string[] = [];
 
   try {
-    // Check whether JSON can be serialized
-    JSON.stringify(jsonBody);
-
-    // Check empty object
+    const serialized = JSON.stringify(jsonBody);
     if (Object.keys(jsonBody).length === 0) {
       errors.push("Generated JSON is empty");
     }
-
-    // Check null values
-    const serialized = JSON.stringify(jsonBody);
-
     if (serialized.includes("null")) {
-      suggestions.push(
-        "Consider replacing null values with appropriate defaults"
-      );
+      suggestions.push("Consider replacing null values with realistic defaults");
     }
-
-    // Check generic property names
-    const keys = Object.keys(jsonBody);
-
-    const hasGenericKeys = keys.some((key) =>
-      ["data", "value", "item", "field"].includes(
-        key.toLowerCase()
-      )
-    );
-
-    if (hasGenericKeys) {
-      suggestions.push(
-        "Consider using more specific property names"
-      );
-    }
-
-    return {
-      isValid: errors.length === 0,
-      errors,
-      suggestions,
-    };
-  } catch (error) {
-    errors.push("Invalid JSON structure");
-
-    return {
-      isValid: false,
-      errors,
-      suggestions,
-    };
+    return { isValid: errors.length === 0, errors, suggestions };
+  } catch {
+    return { isValid: false, errors: ["Invalid JSON structure"], suggestions };
   }
-}
-
-// Agent 6: Batch Suggest Request Names
-/**
- * Generates request name suggestions for multiple requests.
- */
-export async function batchSuggestRequestNames(
-  requests: RequestSuggestionParams[]
-): Promise<
-  Array<{
-    originalRequest: RequestSuggestionParams;
-    suggestions: z.infer<typeof RequestNameSchema> | null;
-    error: string | null;
-  }>
-> {
-  const results = await Promise.allSettled(
-    requests.map((request) =>
-      suggestRequestName(request)
-    )
-  );
-
-  return results.map((result, index) => ({
-    originalRequest: requests[index],
-
-    suggestions:
-      result.status === "fulfilled" &&
-        result.value.success
-        ? result.value.data
-        : null,
-
-    error:
-      result.status === "fulfilled"
-        ? result.value.error
-        : result.reason?.message ||
-        "Unknown error",
-  }));
 }

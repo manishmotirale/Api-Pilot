@@ -10,13 +10,16 @@ interface WorkspaceInitializerProps {
   };
 }
 
-export function WorkspaceInitializer({ initialWorkspace }: WorkspaceInitializerProps) {
-  const setSelectedWorkspace = useWorkspaceStore((state) => state.setSelectedWorkspace);
+export function WorkspaceInitializer({
+  initialWorkspace,
+}: WorkspaceInitializerProps) {
+  const { selectedWorkspace, setSelectedWorkspace } = useWorkspaceStore();
 
   useEffect(() => {
-    console.log('🔧 WorkspaceInitializer effect - setting workspace:', initialWorkspace.name);
-    setSelectedWorkspace(initialWorkspace);
-  }, [initialWorkspace, setSelectedWorkspace]);
+    if (!selectedWorkspace) {
+      setSelectedWorkspace(initialWorkspace);
+    }
+  }, [initialWorkspace, selectedWorkspace, setSelectedWorkspace]);
 
   return null;
 }

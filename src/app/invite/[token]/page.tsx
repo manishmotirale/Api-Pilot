@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAcceptWorkspaceInvite } from "@/modules/invites/hooks/invite";
 import { Button } from "@/components/ui/button";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Loader2, CheckCircle2, XCircle, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
 import Image from "next/image";
@@ -38,6 +39,21 @@ export default function InvitePage() {
   
   const { mutateAsync: acceptInvite, isPending } = useAcceptWorkspaceInvite();
 
+  const loadInviteDetails = useCallback(async () => {
+    try {
+      setStatus("loading");
+      const details = await getInviteDetails(token);
+      setInviteDetails(details);
+      setStatus("idle");
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : "Failed to load invite details";
+      setStatus("error");
+      setErrorMessage(message);
+      toast.error(message);
+    }
+  }, [token]);
+
   // Check authentication
   useEffect(() => {
     const checkAuth = async () => {
@@ -51,7 +67,7 @@ export default function InvitePage() {
         } else {
           setIsAuthenticated(true);
           if (token) {
-            loadInviteDetails();
+            void loadInviteDetails();
           }
         }
       } catch (error) {
@@ -64,21 +80,8 @@ export default function InvitePage() {
       }
     };
 
-    checkAuth();
-  }, [token, router]);
-
-  const loadInviteDetails = async () => {
-    try {
-      setStatus("loading");
-      const details = await getInviteDetails(token);
-      setInviteDetails(details as any);
-      setStatus("idle");
-    } catch (error: any) {
-      setStatus("error");
-      setErrorMessage(error.message || "Failed to load invite details");
-      toast.error(error.message || "Failed to load invite details");
-    }
-  };
+    void checkAuth();
+  }, [token, router, loadInviteDetails]);
 
   const handleAcceptInvite = async () => {
     if (!token) {
@@ -103,11 +106,17 @@ export default function InvitePage() {
       setTimeout(() => {
         router.push("/");
       }, 2000);
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : "Failed to accept invite";
       setStatus("error");
-      setErrorMessage(error.message || "Failed to accept invite");
+      setErrorMessage(message);
       console.error("Failed to accept invite:", error);
-      toast.error(error.message || "Failed to accept invite. The link may be invalid or expired.");
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Failed to accept invite. The link may be invalid or expired.",
+      );
     }
   };
 
@@ -168,7 +177,7 @@ export default function InvitePage() {
             </h1>
 
             <p className="text-sm text-zinc-400">
-              You've been invited to join a workspace
+              You&apos;ve been invited to join a workspace
             </p>
           </div>
 
@@ -206,17 +215,15 @@ export default function InvitePage() {
                 <div className="rounded-xl border border-white/10 bg-zinc-900/50 p-4">
                   <p className="text-xs text-zinc-500 uppercase tracking-wider mb-3">Invited by</p>
                   <div className="flex items-center gap-3">
-                    {inviteDetails.createdBy.image ? (
-                      <img
-                        src={inviteDetails.createdBy.image}
+                    <Avatar className="h-10 w-10 border-2 border-cyan-400/30">
+                      <AvatarImage
+                        src={inviteDetails.createdBy.image || undefined}
                         alt={inviteDetails.createdBy.name}
-                        className="h-10 w-10 rounded-full border-2 border-cyan-400/30"
                       />
-                    ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-cyan-400/30 bg-gradient-to-br from-cyan-500/20 to-blue-500/20 text-sm font-semibold text-cyan-400">
+                      <AvatarFallback className="bg-gradient-to-br from-cyan-500/20 to-blue-500/20 text-sm font-semibold text-cyan-400">
                         {inviteDetails.createdBy.name.charAt(0).toUpperCase()}
-                      </div>
-                    )}
+                      </AvatarFallback>
+                    </Avatar>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-white truncate">
                         {inviteDetails.createdBy.name}
@@ -247,7 +254,7 @@ export default function InvitePage() {
                 </Button>
 
                 <p className="text-center text-xs text-zinc-500">
-                  By accepting, you'll get access to shared collections, requests, and environments
+                  By accepting, you&apos;ll get access to shared collections, requests, and environments
                 </p>
               </div>
             )}

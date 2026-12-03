@@ -5,9 +5,23 @@ import RequestBar from "./request-bar";
 import RequestEditorArea from "./request-editor-area";
 import ResponseViewer from "./response-viewer";
 
-export default function RequestEditor() {
-  const { tabs, activeTabId, updateTab, responseViewerData } =
-    useRequestPlaygroundStore();
+interface RequestEditorProps {
+  onSaveRequest?: () => void;
+  isSaving?: boolean;
+}
+
+export default function RequestEditor({
+  onSaveRequest,
+  isSaving,
+}: RequestEditorProps) {
+  const {
+    tabs,
+    activeTabId,
+    updateTab,
+    responsesByTab,
+    previousResponsesByTab,
+    runningTabIds,
+  } = useRequestPlaygroundStore();
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) || tabs[0];
 
@@ -15,22 +29,32 @@ export default function RequestEditor() {
     return null;
   }
 
+  const tabResponse = responsesByTab[activeTab.id] ?? null;
+  const previousResponse = previousResponsesByTab[activeTab.id] ?? null;
+  const isTabRunning = !!runningTabIds[activeTab.id];
+
   return (
-    <div className="flex min-h-full w-full flex-col items-center justify-start px-4 py-4">
-      {/* Request URL + Method + Send */}
-      <RequestBar tab={activeTab} updateTab={updateTab} />
+    <div className="flex min-h-full w-full flex-col gap-3.5 p-4">
+      {/* Request URL + Method + Save + Send */}
+      <RequestBar
+        tab={activeTab}
+        updateTab={updateTab}
+        onSaveRequest={onSaveRequest}
+        isSaving={isSaving}
+      />
 
-      {/* Request Editor */}
-      <div className="mt-4 flex w-full flex-1 flex-col items-center justify-start">
-        <RequestEditorArea tab={activeTab} updateTab={updateTab} />
+      {/* Request Builder Tabs */}
+      <RequestEditorArea tab={activeTab} updateTab={updateTab} />
+
+      {/* Response Panel */}
+      <div className="flex-1">
+        <ResponseViewer
+          tab={activeTab}
+          responseData={tabResponse}
+          previousResponse={previousResponse}
+          isLoading={isTabRunning}
+        />
       </div>
-
-      {/* Response */}
-      {responseViewerData && (
-        <div className="mt-6 w-full">
-          <ResponseViewer responseData={responseViewerData} />
-        </div>
-      )}
     </div>
   );
 }

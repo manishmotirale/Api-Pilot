@@ -25,7 +25,9 @@ import {
     return (
       <TooltipProvider delay={100}>
         <Tooltip>
-          <TooltipTrigger>{children}</TooltipTrigger>
+          <TooltipTrigger render={<span className="inline-flex" />}>
+            {children}
+          </TooltipTrigger>
   
           <TooltipContent
             side={side}

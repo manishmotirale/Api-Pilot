@@ -1,20 +1,20 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
-  ArrowUp,
   ArrowDown,
+  ArrowUp,
   CornerDownLeft,
-  X,
+  Folder,
+  Plus,
+  Radio,
   Search,
-  FileText,
-  Braces,
-  BookOpen,
-  Code2,
+  Terminal,
+  UserPlus,
+  Webhook,
 } from "lucide-react";
-
 import {
-  Command,
   CommandDialog,
   CommandEmpty,
   CommandGroup,
@@ -23,9 +23,22 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
+import { useWorkspaceStore } from "../store";
+import { useWorkspaceCollectionsWithRequests } from "@/modules/request/hooks/request";
+import { useRequestPlaygroundStore } from "@/modules/request/store/useRequestStore";
+import { getMethodStyle } from "@/modules/request/utils/method-styles";
+import { cn } from "@/lib/utils";
 
 const SearchBar = () => {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
+
+  const { selectedWorkspace } = useWorkspaceStore();
+  const { data: collections } = useWorkspaceCollectionsWithRequests(
+    selectedWorkspace?.id,
+  );
+  const { openRequestTab, addTab, setImportCurlOpen } =
+    useRequestPlaygroundStore();
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -36,206 +49,186 @@ const SearchBar = () => {
     };
 
     document.addEventListener("keydown", down);
-
-    return () => {
-      document.removeEventListener("keydown", down);
-    };
+    return () => document.removeEventListener("keydown", down);
   }, []);
+
+  const allRequests = (collections || []).flatMap((col) =>
+    col.requests.map((req) => ({
+      ...req,
+      collectionName: col.name,
+      collectionId: col.id,
+    })),
+  );
 
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="group flex h-10 w-full items-center rounded-xl border border-white/[0.08] bg-white/[0.035] px-3 text-left transition-all duration-200 hover:border-white/[0.13] hover:bg-white/[0.055] focus:outline-none focus:ring-2 focus:ring-blue-500/40 active:scale-[0.99]"
+        className="flex h-8 w-full items-center gap-2 rounded-lg border border-white/[0.08] bg-[#131722] px-3 text-left text-xs text-zinc-500 transition-colors hover:border-white/[0.14] hover:text-zinc-300"
       >
-        {/* Animated Search icon */}
-        <Search className="mr-2 sm:mr-2.5 h-4 w-4 shrink-0 text-cyan-500/60 transition-all group-hover:text-cyan-400 group-hover:scale-110 group-hover:rotate-12" />
-
-        {/* Placeholder */}
-        <span className="flex-1 truncate text-xs sm:text-sm text-zinc-500">
-          <span className="hidden sm:inline">Search requests, collections...</span>
-          <span className="sm:hidden">Search...</span>
+        <Search className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+        <span className="flex-1 truncate">
+          Search endpoints, collections, actions...
         </span>
-
-        {/* Shortcut - Hidden on small screens */}
-        <div className="hidden md:flex items-center gap-1">
-          <kbd className="flex h-5 min-w-5 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 text-[10px] font-medium text-zinc-500">
-            ⌘
-          </kbd>
-
-          <kbd className="flex h-5 min-w-5 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 text-[10px] font-medium text-zinc-500">
-            K
-          </kbd>
-        </div>
+        <kbd className="hidden rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 sm:inline-block">
+          ⌘K
+        </kbd>
       </button>
 
       <CommandDialog
         open={open}
         onOpenChange={setOpen}
-        className="overflow-hidden rounded-2xl border border-white/[0.10] bg-[#0b0f17] p-0 shadow-[0_30px_100px_rgba(0,0,0,0.65)]"
+        className="border border-white/[0.09] bg-[#0e1118] shadow-2xl shadow-black/70"
       >
-        {/* Search input */}
-        <div className="border-b border-white/[0.07] bg-[#0b0f17]">
+        <div className="border-b border-white/[0.06] px-2 py-1.5">
           <CommandInput
-            placeholder="Search requests, collections, commands..."
-            className="h-14 border-0 bg-transparent text-sm text-white placeholder:text-zinc-600 focus:ring-0"
+            placeholder="Search saved requests or jump to an action..."
+            className="h-9 text-xs text-zinc-100 placeholder:text-zinc-500"
           />
         </div>
 
-        {/* Results */}
-        <CommandList className="max-h-[420px] bg-[#0b0f17] p-2">
-          <CommandEmpty className="py-12 text-center text-sm text-zinc-600">
-            No results found.
+        <CommandList className="max-h-[360px] p-1.5">
+          <CommandEmpty className="py-10 text-center text-xs text-zinc-500">
+            No matching requests or actions found.
           </CommandEmpty>
 
-          {/* Quick actions */}
-          <CommandGroup
-            heading={
-              <span className="px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-zinc-600">
-                Quick actions
+          {/* Saved Requests */}
+          {allRequests.length > 0 && (
+            <>
+              <CommandGroup heading="Saved Requests">
+                {allRequests.map((req) => {
+                  const style = getMethodStyle(req.method);
+                  return (
+                    <CommandItem
+                      key={req.id}
+                      value={`${req.method} ${req.name} ${req.url} ${req.collectionName}`}
+                      onSelect={() => {
+                        openRequestTab({
+                          ...req,
+                          workspaceId: selectedWorkspace?.id,
+                        });
+                        router.push("/");
+                        setOpen(false);
+                      }}
+                      className="cursor-pointer rounded-lg px-2.5 py-2 text-xs text-zinc-200"
+                    >
+                      <span
+                        className={cn(
+                          "w-12 shrink-0 font-mono text-[10px] font-bold",
+                          style.text,
+                        )}
+                      >
+                        {req.method}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-zinc-100">
+                          {req.name}
+                        </p>
+                        <p className="truncate font-mono text-[10px] text-zinc-500">
+                          {req.url}
+                        </p>
+                      </div>
+                      <span className="flex shrink-0 items-center gap-1 rounded bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                        <Folder className="h-2.5 w-2.5 text-indigo-400" />
+                        {req.collectionName}
+                      </span>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+              <CommandSeparator className="my-1.5 bg-white/[0.06]" />
+            </>
+          )}
+
+          {/* Quick Actions */}
+          <CommandGroup heading="Quick Actions">
+            <CommandItem
+              value="new http request tab create"
+              onSelect={() => {
+                addTab();
+                router.push("/");
+                setOpen(false);
+              }}
+              className="cursor-pointer rounded-lg px-2.5 py-2 text-xs text-zinc-200"
+            >
+              <Plus className="mr-2 h-3.5 w-3.5 text-indigo-400" />
+              <span>New HTTP Request</span>
+              <span className="ml-auto font-mono text-[10px] text-zinc-500">
+                Ctrl+G
               </span>
-            }
-          >
-            <CommandItem
-              value="pre-request script"
-              onSelect={() => setOpen(false)}
-              className="group my-1 rounded-xl px-3 py-2.5 text-zinc-300 data-[selected=true]:bg-gradient-to-r data-[selected=true]:from-blue-500/10 data-[selected=true]:to-cyan-500/10 data-[selected=true]:text-white cursor-pointer"
-            >
-              <div className="mr-3 flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500/20 to-cyan-500/20 ring-1 ring-blue-400/30">
-                <Code2 className="h-4 w-4 text-blue-400 transition-transform group-hover:scale-110 group-hover:rotate-12" />
-              </div>
-
-              <div className="flex flex-1 flex-col">
-                <span className="text-sm font-medium">Pre-request Script</span>
-                <span className="text-[11px] text-zinc-600">
-                  Configure request scripts
-                </span>
-              </div>
             </CommandItem>
 
             <CommandItem
-              value="tests"
-              onSelect={() => setOpen(false)}
-              className="group my-1 rounded-xl px-3 py-2.5 text-zinc-300 data-[selected=true]:bg-gradient-to-r data-[selected=true]:from-emerald-500/10 data-[selected=true]:to-green-500/10 data-[selected=true]:text-white cursor-pointer"
+              value="import curl command paste request"
+              onSelect={() => {
+                router.push("/");
+                setImportCurlOpen(true);
+                setOpen(false);
+              }}
+              className="cursor-pointer rounded-lg px-2.5 py-2 text-xs text-zinc-200"
             >
-              <div className="mr-3 flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500/20 to-green-500/20 ring-1 ring-emerald-400/30">
-                <FileText className="h-4 w-4 text-emerald-400 transition-transform group-hover:scale-110" />
-              </div>
-
-              <div className="flex flex-1 flex-col">
-                <span className="text-sm font-medium">Tests</span>
-                <span className="text-[11px] text-zinc-600">
-                  Manage API tests
-                </span>
-              </div>
+              <Terminal className="mr-2 h-3.5 w-3.5 text-amber-400" />
+              <span>Import cURL Command</span>
             </CommandItem>
 
             <CommandItem
-              value="variables"
-              onSelect={() => setOpen(false)}
-              className="group my-1 rounded-xl px-3 py-2.5 text-zinc-300 data-[selected=true]:bg-gradient-to-r data-[selected=true]:from-violet-500/10 data-[selected=true]:to-purple-500/10 data-[selected=true]:text-white cursor-pointer"
+              value="rest api client playground home"
+              onSelect={() => {
+                router.push("/");
+                setOpen(false);
+              }}
+              className="cursor-pointer rounded-lg px-2.5 py-2 text-xs text-zinc-200"
             >
-              <div className="mr-3 flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500/20 to-purple-500/20 ring-1 ring-violet-400/30">
-                <Braces className="h-4 w-4 text-violet-400 transition-transform group-hover:scale-110" />
-              </div>
-
-              <div className="flex flex-1 flex-col">
-                <span className="text-sm font-medium">Variables</span>
-                <span className="text-[11px] text-zinc-600">
-                  Manage environment variables
-                </span>
-              </div>
+              <Webhook className="mr-2 h-3.5 w-3.5 text-emerald-400" />
+              <span>Open REST API Client</span>
             </CommandItem>
 
             <CommandItem
-              value="documentation"
-              onSelect={() => setOpen(false)}
-              className="group my-1 rounded-xl px-3 py-2.5 text-zinc-300 data-[selected=true]:bg-gradient-to-r data-[selected=true]:from-cyan-500/10 data-[selected=true]:to-teal-500/10 data-[selected=true]:text-white cursor-pointer"
+              value="websocket realtime client test"
+              onSelect={() => {
+                router.push("/realtime");
+                setOpen(false);
+              }}
+              className="cursor-pointer rounded-lg px-2.5 py-2 text-xs text-zinc-200"
             >
-              <div className="mr-3 flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-500/20 to-teal-500/20 ring-1 ring-cyan-400/30">
-                <BookOpen className="h-4 w-4 text-cyan-400 transition-transform group-hover:scale-110" />
-              </div>
-
-              <div className="flex flex-1 flex-col">
-                <span className="text-sm font-medium">Documentation</span>
-                <span className="text-[11px] text-zinc-600">
-                  View API documentation
-                </span>
-              </div>
+              <Radio className="mr-2 h-3.5 w-3.5 text-cyan-400" />
+              <span>Open WebSocket Client</span>
             </CommandItem>
-          </CommandGroup>
 
-          <CommandSeparator className="my-2 bg-white/[0.06]" />
-
-          {/* Example recent section */}
-          <CommandGroup
-            heading={
-              <span className="px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-zinc-600">
-                Navigation
-              </span>
-            }
-          >
-            <CommandItem
-              value="all requests"
-              onSelect={() => setOpen(false)}
-              className="rounded-xl px-3 py-2.5 text-zinc-400 data-[selected=true]:bg-white/[0.06] data-[selected=true]:text-white"
-            >
-              <Search className="mr-3 h-4 w-4 text-zinc-600" />
-              <span className="text-sm">All requests</span>
-            </CommandItem>
+            {selectedWorkspace?.id && (
+              <CommandItem
+                value="invite team members workspace share"
+                onSelect={() => {
+                  router.push(`/workspace/${selectedWorkspace.id}/invites`);
+                  setOpen(false);
+                }}
+                className="cursor-pointer rounded-lg px-2.5 py-2 text-xs text-zinc-200"
+              >
+                <UserPlus className="mr-2 h-3.5 w-3.5 text-violet-400" />
+                <span>Invite Team Members</span>
+              </CommandItem>
+            )}
           </CommandGroup>
         </CommandList>
 
-        {/* ================= FOOTER ================= */}
-        <div className="flex items-center justify-between border-t border-white/[0.07] bg-[#080b11] px-3 py-2.5">
-          <div className="flex items-center gap-4">
-            <Shortcut
-              keys={
-                <>
-                  <ArrowUp />
-                  <ArrowDown />
-                </>
-              }
-              label="Navigate"
-            />
-
-            <Shortcut keys={<CornerDownLeft />} label="Select" />
+        <div className="flex items-center justify-between border-t border-white/[0.06] bg-[#0b0e14] px-3 py-2 text-[10px] text-zinc-500">
+          <div className="flex items-center gap-3">
+            <span className="flex items-center gap-1">
+              <ArrowUp className="h-3 w-3" />
+              <ArrowDown className="h-3 w-3" />
+              Navigate
+            </span>
+            <span className="flex items-center gap-1">
+              <CornerDownLeft className="h-3 w-3" />
+              Select
+            </span>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="flex items-center gap-1.5 text-[10px] text-zinc-600 transition-colors hover:text-zinc-400"
-          >
-            <kbd className="flex h-5 items-center justify-center rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 text-[9px]">
-              ESC
-            </kbd>
-
-            <span>Close</span>
-
-            <X className="h-3 w-3" />
-          </button>
+          <span>ESC to close</span>
         </div>
       </CommandDialog>
     </>
   );
 };
-
-function Shortcut({ keys, label }: { keys: React.ReactNode; label: string }) {
-  return (
-    <div className="flex items-center gap-1.5 text-[10px] text-zinc-600">
-      <div className="flex items-center gap-0.5">
-        {React.Children.map(keys, (key) => (
-          <kbd className="flex h-5 min-w-5 items-center justify-center rounded-md border border-white/[0.07] bg-white/[0.03] px-1 text-zinc-500">
-            {key}
-          </kbd>
-        ))}
-      </div>
-
-      <span>{label}</span>
-    </div>
-  );
-}
 
 export default SearchBar;

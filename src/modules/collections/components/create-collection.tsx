@@ -18,7 +18,7 @@ const CreateCollection = ({
 }: CreateCollectionProps) => {
   const [name, setName] = useState("");
 
-  const { mutateAsync, isPending } = useCreateCollection(workspaceId, name);
+  const { mutateAsync, isPending } = useCreateCollection(workspaceId);
 
   const handleSubmit = async () => {
     const collectionName = name.trim();
@@ -92,27 +92,7 @@ const CreateCollection = ({
                 handleSubmit();
               }
             }}
-            className="
-              h-10
-              w-full
-              rounded-md
-              border
-              border-zinc-800
-              bg-zinc-950
-              px-3
-              text-sm
-              text-foreground
-              outline-none
-              placeholder:text-zinc-600
-              transition-all
-
-              focus:border-indigo-500/50
-              focus:ring-2
-              focus:ring-indigo-500/20
-
-              disabled:cursor-not-allowed
-              disabled:opacity-50
-            "
+            className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#131722] px-3 text-sm text-zinc-100 outline-none placeholder:text-zinc-600 transition-colors focus:border-indigo-500/50 focus:ring-2 focus:ring-indigo-500/15 disabled:cursor-not-allowed disabled:opacity-50"
           />
 
           <div className="flex items-center justify-between">

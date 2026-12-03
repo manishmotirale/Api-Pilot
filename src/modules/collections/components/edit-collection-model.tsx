@@ -1,7 +1,7 @@
 "use client";
 
 import Modal from "@/components/ui/modal";
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { toast } from "sonner";
 import { useEditCollection } from "../hooks/collection";
 
@@ -12,7 +12,7 @@ interface EditCollectionModalProps {
   initialName: string;
 }
 
-const EditCollectionModal = ({
+const EditCollectionForm = ({
   isModalOpen,
   setIsModalOpen,
   collectionId,
@@ -20,17 +20,7 @@ const EditCollectionModal = ({
 }: EditCollectionModalProps) => {
   const [name, setName] = useState(initialName);
 
-  const { mutateAsync, isPending } = useEditCollection(
-    collectionId,
-    name.trim(),
-  );
-
-  // Keep the input synchronized with the selected collection
-  useEffect(() => {
-    if (isModalOpen) {
-      setName(initialName);
-    }
-  }, [initialName, isModalOpen]);
+  const { mutateAsync, isPending } = useEditCollection(collectionId);
 
   const handleSubmit = async () => {
     const collectionName = name.trim();
@@ -108,28 +98,7 @@ const EditCollectionModal = ({
                 handleSubmit();
               }
             }}
-            className="
-              h-10
-              w-full
-              rounded-md
-              border
-              border-zinc-800
-              bg-zinc-950
-              px-3
-              text-sm
-              text-foreground
-              outline-none
-              placeholder:text-zinc-600
-
-              transition-all
-
-              focus:border-indigo-500/50
-              focus:ring-2
-              focus:ring-indigo-500/20
-
-              disabled:cursor-not-allowed
-              disabled:opacity-50
-            "
+            className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#131722] px-3 text-sm text-zinc-100 outline-none placeholder:text-zinc-600 transition-colors focus:border-indigo-500/50 focus:ring-2 focus:ring-indigo-500/15 disabled:cursor-not-allowed disabled:opacity-50"
           />
 
           {/* Character Count */}
@@ -159,6 +128,16 @@ const EditCollectionModal = ({
         )}
       </div>
     </Modal>
+  );
+};
+
+const EditCollectionModal = (props: EditCollectionModalProps) => {
+  if (!props.isModalOpen) return null;
+  return (
+    <EditCollectionForm
+      key={`${props.collectionId}-${props.initialName}`}
+      {...props}
+    />
   );
 };
 
